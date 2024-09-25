@@ -88,7 +88,7 @@ For example, you can download the example sequence from [NextCloud](https://next
 ### 3. Run the single-frame whole-body pose estimation method
 
 ```shell
-tools/python_test.sh configs/egofullbody/egowholebody_single_demo.py none
+bash tools/python_test.sh configs/egofullbody/egowholebody_single_demo.py none
 ```
 The result data will be saved in `./work_dirs/egowholebody_single_demo`.
 
