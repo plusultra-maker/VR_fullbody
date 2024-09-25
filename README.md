@@ -6,6 +6,15 @@
 ![image.png](image.png)
 
 
+### To Frank only
+With code at
+
+**right_allenware**
+
+```commandline
+/home/frank/Documents/codes/VR_egowholemocap
+```
+
 With dataset stored at
 ```commandline
 /home/frank/Documents/datasets/EgoWholeBodyTestDataset
@@ -14,6 +23,9 @@ With dataset stored at
 /home/frank/Documents/datasets/EgoWholeMocap
 ```
 
+
+
+# Main Project
 [![](https://img.shields.io/badge/Paper-arXiv-green?style=plastic&logo=arXiv&logoColor=green)](https://arxiv.org/pdf/2311.16495.pdf)
 [![](https://img.shields.io/badge/Project-Page-blue?style=plastic&logo=githubpages&logoColor=blue)](https://people.mpi-inf.mpg.de/~jianwang/projects/egowholemocap/index.html)
 
