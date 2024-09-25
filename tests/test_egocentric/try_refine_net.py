@@ -15,7 +15,8 @@ from mmpose.utils.visualization.skeleton import Skeleton
 
 def load_image(image_id = 785):
     img_res = 256
-    fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    # fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    fisheye_camera_path = './mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
     data_cfg = dict(
         num_joints=15,
         camera_param_path=fisheye_camera_path,

@@ -14,7 +14,8 @@ def test_ego_2d_dataset():
     dataset_name = 'RenderpeopleMixamoDataset'
     print(f'test dataset: {dataset_name}')
     img_res = 256
-    fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    # fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    fisheye_camera_path = './mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
     data_cfg = dict(
         num_joints=15,
         camera_param_path=fisheye_camera_path,

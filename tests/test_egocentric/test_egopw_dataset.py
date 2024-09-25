@@ -12,7 +12,8 @@ from mmpose.utils.visualization.skeleton import Skeleton
 def test_mo2cap2_dataset():
 
     img_res = 256
-    fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    # fisheye_camera_path = '/CT/EgoMocap/work/EgocentricFullBody/mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
+    fisheye_camera_path = './mmpose/utils/fisheye_camera/fisheye.calibration_01_12.json'
     skeleton = Skeleton(fisheye_camera_path)
     data_cfg = dict(
         num_joints=15,
