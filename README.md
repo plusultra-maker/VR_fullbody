@@ -5,6 +5,15 @@
 
 ![image.png](image.png)
 
+
+With dataset stored at
+```commandline
+/home/frank/Documents/datasets/EgoWholeBodyTestDataset
+```
+```commandline
+/home/frank/Documents/datasets/EgoWholeMocap
+```
+
 [![](https://img.shields.io/badge/Paper-arXiv-green?style=plastic&logo=arXiv&logoColor=green)](https://arxiv.org/pdf/2311.16495.pdf)
 [![](https://img.shields.io/badge/Project-Page-blue?style=plastic&logo=githubpages&logoColor=blue)](https://people.mpi-inf.mpg.de/~jianwang/projects/egowholemocap/index.html)
 
