@@ -16,6 +16,9 @@ from .topdown_heatmap_multi_stage_head import (TopdownHeatmapMSMUHead,
 from .topdown_heatmap_simple_head import TopdownHeatmapSimpleHead
 from .vipnas_heatmap_simple_head import ViPNASHeatmapSimpleHead
 from .voxelpose_head import CuboidCenterHead, CuboidPoseHead
+from .smplx_regression_head import SMPLXRegressionHead
+from .body_rotation_net import BodyRotationNet
+from .body_rotation_net_v2 import BodyRotationNetV2
 
 __all__ = [
     'TopdownHeatmapSimpleHead', 'TopdownHeatmapMultiStageHead',
@@ -23,5 +26,6 @@ __all__ = [
     'AEHigherResolutionHead', 'AESimpleHead', 'AEMultiStageHead', 'CIDHead',
     'DeepposeRegressionHead', 'TemporalRegressionHead', 'Interhand3DHead',
     'HMRMeshHead', 'DeconvHead', 'ViPNASHeatmapSimpleHead', 'CuboidCenterHead',
-    'CuboidPoseHead', 'MultiModalSSAHead', 'DEKRHead'
+    'CuboidPoseHead', 'MultiModalSSAHead', 'DEKRHead', 'SMPLXRegressionHead',
+    'BodyRotationNet', 'BodyRotationNetV2'
 ]

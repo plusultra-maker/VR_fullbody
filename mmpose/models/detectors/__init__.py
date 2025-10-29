@@ -11,10 +11,11 @@ from .one_stage import DisentangledKeypointRegressor
 from .pose_lifter import PoseLifter
 from .posewarper import PoseWarper
 from .top_down import TopDown
+from .dual_view_pose import DualViewPose
 
 __all__ = [
     'TopDown', 'AssociativeEmbedding', 'CID', 'ParametricMesh', 'MultiTask',
     'PoseLifter', 'Interhand3D', 'PoseWarper', 'DetectAndRegress',
     'VoxelCenterDetector', 'VoxelSinglePose', 'GestureRecognizer',
-    'DisentangledKeypointRegressor'
+    'DisentangledKeypointRegressor', 'DualViewPose'
 ]

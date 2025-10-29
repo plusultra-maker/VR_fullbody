@@ -9,9 +9,13 @@ from .global_ego_test_dataset import GlobalEgoTestDataset
 from .egopw_finetune_dataset import EgoPWFinetuneDataset
 from .mocap_studio_hand_dataset import MocapStudioHandDataset
 from .mo2cap2_test_dataset import Mo2Cap2TestDataset
+from .my_bedlam_ego_dataset import MyBedlamEgoDataset  # BEDLAM单视角数据集
+from .bedlam_dual_view_dataset import BedlamDualViewDataset  # BEDLAM双视角数据集
 
 __all__ = [
     'RenderpeopleMixamoDataset', 'MocapStudioDataset', 'SyntheticSMPLDataset', 'EgoMixDataset',
     'MocapStudioFinetuneDataset', 'EvalDataset', 'Mo2Cap2Dataset', 'GlobalEgoTestDataset',
-    'EgoPWFinetuneDataset', 'MocapStudioHandDataset', 'Mo2Cap2TestDataset'
+    'EgoPWFinetuneDataset', 'MocapStudioHandDataset', 'Mo2Cap2TestDataset',
+    'MyBedlamEgoDataset',  # BEDLAM单视角
+    'BedlamDualViewDataset',  # BEDLAM双视角
 ]

@@ -4,7 +4,7 @@ import numpy as np
 from .mesh_eval import compute_similarity_transform
 from mmpose.utils.visualization.skeleton import Skeleton
 
-def keypoint_mpjpe(pred, gt, mask, alignment='none'):
+def keypoint_mpjpe(pred, gt, mask=None, alignment='none'):
     """Calculate the mean per-joint position error (MPJPE) and the error after
     rigid alignment with the ground truth (P-MPJPE).
 
@@ -16,9 +16,10 @@ def keypoint_mpjpe(pred, gt, mask, alignment='none'):
     Args:
         pred (np.ndarray): Predicted keypoint location with shape [N, K, C].
         gt (np.ndarray): Groundtruth keypoint location with shape [N, K, C].
-        mask (np.ndarray): Visibility of the target with shape [N, K].
+        mask (np.ndarray, optional): Visibility of the target with shape [N, K].
             False for invisible joints, and True for visible.
             Invisible joints will be ignored for accuracy calculation.
+            If None, all joints are considered visible.
         alignment (str, optional): method to align the prediction with the
             groundtruth. Supported options are:
 
@@ -33,6 +34,10 @@ def keypoint_mpjpe(pred, gt, mask, alignment='none'):
         - (float | np.ndarray): mpjpe after rigid alignment with the
             ground truth (p-mpjpe).
     """
+    # Handle None mask (all joints visible)
+    if mask is None:
+        mask = np.ones_like(pred[..., 0], dtype=bool)
+    
     assert mask.any()
 
     if alignment == 'none':

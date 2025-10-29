@@ -47,9 +47,20 @@ checkpoints/*.pth
 *.pkl
 *.pth
 *.onnx
+pretrained_models/
+human_models/
 
-# Dataset
+# Dataset 
 demo/resources/imgs/
+
+
+# debug files
+dual_pkl_validation_samples/
+verification_samples/
+bbox_visualizations/
+pkl_validation_samples/
+output/
+visualizations/
 
 # Jupyter Notebook
 .ipynb_checkpoints

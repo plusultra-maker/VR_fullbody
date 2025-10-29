@@ -1,0 +1,213 @@
+## 10.29
+- code
+  - 再对比一下和SMPLer-X的loss，看看有没有什么方法来减少过拟合程度
+  - hand部分我们确认还是要单独裁剪后单独处理，直接过vit分辨率太低了
+    - 再参考smpler-X的做法
+    - 可能IKnet还是更好的，而且可以单独训练
+      - 因此实际上我们可以通过自己训练或者in-the-wild来获得更丰富的纯手数据，这样数据量会大幅度增加而且disk space也不会太大
+  - 再对照一下smpler-X， ego-mesh, 以及其他mesh base工作的代码吧
+    - 主要是对token到head得到smplx params以及之后参数的处理
+  - hand部分，改成pca
+  - 可能需要用smpler-X的checkpoint来初始化3rd view的vit backbone,然后与它们做一个对比
+- render&data
+  - 在scale到更大的数据集之前，还是要检查一下fisheye的数学模型和我们从全景图像生成fisheye图像的model可以多大程度的对应，以及和我们有的这个相机
+    - 如果空间足够的话，我们就保留下所有的全景图像数据，以便后面来继续调整fisheye的transformation
+  - sequence数量和fps
+    - 可以再去follow一下bedlam2的animation数量。fps需要权衡一下
+  - render高效率
+    - 由于传输的速度可能和render差不多快，所以我希望边render边传输
+      - 3rd view的部分比较简单，如果之后还需要render的话我们就写个脚本检查以及render的文件夹然后传输就可以了
+    - ego view
+      - 因为ego view需要先渲染6个方向的图像，然后一个脚本生成全景图像，再一个脚本生成fisheye。
+      - ue内部的render过程我们手动实现，所以在file层面就是可以看到一些seq_id_viewname的文件夹不断的出现
+        - 因此我的计划是写一个脚本，不断监控一个seq_id的6个view文件夹是否都已经render完成
+        - 如果完成了就立刻进行全景图像的生成（确认ok后就删除6个view的原图像，节省空间），然后用全景图像进行fisheye图像的生成
+        - 之后立刻把fisheye图像传输到server上（现在那个to_fisheye的脚本生成的结果应该是一个文件夹内有所有的生成的fisheye image，没有子文件夹结构，所以具体以什么方式打包和传输再具体讨论），然后删去本地中已经传输的fisheye图像，节省空间。
+          - 而且传输的过程可以用多线程来进行（如果这样速度更快）
+          - 再次强调全景图像不需要传输也不删除，因为它相当于原始数据
+      - 这样就可以大幅度减少等待时间
+## 10.27-28
+- 重新生成baseline数据集
+  - 重新运行baseline训练
+- dual view check
+  - check 代码
+    - 首先我们觉得在cross-view neck前应该给各个视角的tokens（除了task tokens外）加上一个view positional encoding, 以便让transformer更好地区分不同视角的tokens
+    - rerun with body task token num=1
+  - check how smpler-X 处理hand
+    - Frank says the hand we can use PCA space
+    - Iknet, HybriIK+, 都是对hand进行单独处理
+  - global ori也不应该全为0，只需要xy平面为0即可，否则会导致弯腰等动作还原的不合理
+  - 检查dual view的params only 结果
+  - 检查dual view的3D joint loss 流程是不是合理
+## 10.25
+- code
+  - [x] *重要* 修改一下preprocess dual view的脚本，保证它的global ori都是被设置为0后再计算FK
+    - 
+  - [x] *重要* 修改一下preprocess ego的脚本，保证它的global ori都是被设置为0后再计算FK的，同时重新检查其朝向与fisheye的那个重投影角度的一致性，从而计算正确的gt
+  - 修改完之后，重新生成baseline的bedlam ego pkl，并且保持分割一致
+  - 重新跑一下baseline的训练
+    - 观察一下结果，看看mpjpe确实比较低了，但也还是overfitting
+- 实验
+  - [x] 发现之前的global ori没有被设置为0，因此FK得到的3D joint pos有问题，已经解决
+  - 目前的结果是
+    - 并不是FK之类的问题，就是现在这个整套代码会很可能导致collapse，即对于任何输入task tokens都为0
+## 10.24
+- 合理化一下server disk space
+  - 合并一下image里baseline和dual view的重复的部分
+    - 只需要把ego view的删了 改一下preprocess脚本就可以了
+  - [x] 检查为什么现在一个dual view的checkpoint 要2GB, 一个baseline的也要1.3GB, 而vitpose的初始化只有350MB？
+    - 因为是不是保存了optimizer的状态，所以大概打了3-4倍
+    - 这个可以之后通过选择性保存optimizer状态来减少checkpoint的大小
+  - [x] 更改save checkpoint的机制，要求每个epoch都更新那个最新的checkpoint，并只在隔一定epoch数时保存一个历史checkpoint
+- code
+  - 首先FK可能受到smplx中的性别影响，因此我们应该在shape参数中加入性别参数输出
+  - 下一步
+    - 考虑把手的部分仿照smpler-X来单独处理,而不是只用task token
+- 实验
+  - 我已经有了baseline的结果
+    - 显然是过拟合了
+      - 在loss上有个明显的拐点，loss下降比较缓慢，而eval的mpjpe反而缓慢上升
+      - 由于我们的split是按sequence split的，因此这表示了过拟合
+      - 显然500个sequence完全不能覆盖住所有的姿态变化
+  - dual view进行三个训练
+    - loss只使用smplx params
+    - loss只是用smplx params的body pose和shape部分以及mo2cap2的3D joint pos,即只训练和全身相关的
+    - loss使用smplx params的body pose+hand pose+shape部分以及smplx wholebody的3D joint pos，全部训练
+  - 主要就是看结果，看看问题在哪
+- render
+  - 计划一下数据量，先查看一下我们先在已经加载了uasset的包括多少sequence数量，然后尽量让它们全部被渲染
+    - 并且
+
+## 10.21-23
+- fisheye model
+  - 我们要检查它们提供的fisheye的math model和我们从全景图像生成fisheye图像的model是不是一致的，最好可以做到一致，方便我们进行2D loss的计算
+- data
+  - baseline和dual view的data生成方法是共用的，只是dual view中保证third view是和ego view同一时间戳的，以及保证我们生成的bbox是合理的
+  - [x] smplx params与双视角照片
+    - 目前我只是印象里检查了双视角照片是相互对应的，再double check
+    - smplx params的时间戳和双视角照片的很可能不是对应的
+      - 一个是render的时候有一些前后1帧的截断，要再确认是什么情况
+      - 另一个就是下面的目前的可视化结果，看起来它们的确是同一个sequence的，但具体是不是对应的时间戳还需要确认(也可能是可视化脚本的问题) 
+    - 结果： 目前看起来是足够对应的，最多就是一两帧的区别无法分辨，更严谨的我们要在ue里放大检查sequence被blender里的可视化对齐，但目前这点误差完全可以接受
+    - **✅ 可以确定smplx params和双视角照片是对应的 (验证完成 2025-10-22)**
+      - 随机抽取2个序列(seq_000327, seq_000057)各5帧
+      - 对比Blender中NPZ姿态与双视角图像完全一致
+      - 验证文件: verification_samples/
+  - [x] baseline 
+    - 我们用smplx params生成的3D joints至少在可视化脚本：scripts/dataset_preprocess/test_joint_mapping.py中看有一些问题
+    - [x] smplx参数到smplx 3D joints的转换，目前看起来有问题 
+      - 得到的3D joints位置大致对，但仔细看有反关节
+        - 根据代码里fk得到的127个关节，而name里则有140多个，mapping可能还是不对
+        - 还是要再检查FK
+        - **✅ 确定了是FK的代码在读的时候错误的读了global ori (验证完成 2025-10-22)**
+      - x,y,z轴的方向，何为上方
+        - 这个是因为smplx参数导入blender后人就是倒的，Y轴朝上
+        - smplx的FK自动给出的也是Y轴朝上
+      - root joint的位置--在baseline中要应该是要把neck作为原点，具体的身体朝向计算方式应该与后面的3D heatmap的计算方式一致
+      - 这个可视化看不全，看不到脚
+    - 从smplx 3D joints 到 mo2cap2 3D joints的mapping
+      - 目前基本是对的
+      - 只有左脚的反过来的
+    - **✅ 可以确定现在给出的3D joint pos都是正确的**
+  - [x] dual view
+    - 在解决了baseline后我们就可以用完全一样的方法来处理dual view的数据，给出里面的3D joint gt
+      - 可以考虑3D joint loss使用更多的joint，但暂时无所谓
+    - head
+      - 在从smplx得到3D joint的时候，只要保证和preprocess是完全一致，就可以了
+      - 之前的batch问题可以看看smpler-X以及ego smplx那个是怎么处理的
+    - **✅ 可以确定现在给出的3D joint pos都是正确的**
+    - 由于这里我们主要关注的是3D joint pos用于loss计算，因此不需要考虑数据的原点等，只要在code里保持和preprocess一致就可以了
+  - [x] 最好让dual view和baseline的测试集等是对齐的
+    - 我们应该dual view的bbox会帮助扔掉一些数据，目前还是专注人仍出现在3rd view的情况
+      - 这个暂时觉得没有去掉，后面再说
+    - **✅ 两个split script保证其是对齐的**
+      - 而且目前是按sequence split的,这样更有意义
+  - [ ] dual view这边还要再重新处理一下 *TODO*
+    - 我希望我们生成的pkl里不止包含mo2cap2的15个joint 3D pos，而也包含smplx FK直接给出的所有身体+手的3D joint pos，也就是前55个
+    - 这样允许我们做两种实验，一种只关注以mo2cap2可以表示的body pos,另一种就是关注全身（身体+手）的相关smplx参数以及3D joint pos
+    - 完成后进行一下可视化验证
+      - 还是有一点问题，首先为什么有的smplx得到的是
+- code
+  - [x] baseline的head 里的reprojection 去确认一下数学形式
+    - 需要再看的是baseline的heatmap中涉及到的投影，比较适合的数据形式是什么（比如是否应该以neck为原点）
+      - 以neck为原点会很容易导致报错，因为其数值太小在投影上容易爆，因此我们也是遵从物理事实，大致的设置了一个合理的pov的root位置
+    - 再次确认一些mpjpe loss的计算形式
+      - 应该没问题
+  - dual view需要完整的再确认一边整个的流程
+    - bbox功能添加上, 重新确认pipeline阶段的正确处理
+      - pov的原始分辨率是1024*1024，直接resize到256*256
+      - 3rd的原始分辨率是1280*720，根据bbox 截取后得到的应该比例就是3:4（目前还没有这个功能需要添加）,然后resize到256*192 （我不太确定横竖的像素数量顺序，总之应该就是resize为一个竖版的图像给到其对应的3rd view vit)
+    - 删除pipeline中目前的任何2D投影计算
+    - backbone
+      - 3rd vit部分：task tokens
+        - 检查3rd view的vit前的task tokens的添加是不是正确的, 是不是符合我们的分各个部位不同task的预期，以及是不是可学习的
+        - 目前我们的实现就是简单的给出三类，剩下的之后再说
+          - body pose tokens用于之后经过body pose head输出smplx中有关body pose参数的参数,18个
+          - hand pose tokens分别过两个hand pose head输出两个手的hand pose参数，2个
+          - shape token用于shape head输出shape参数，1个
+      - 再次确认两个vit backbone的得到的token dimension是一致的
+    - neck
+      - 确认一下参数量是不是合适（考虑对比一下经过vit和经过这个cross-view neck的时间）,以及attention的形式是不是正确的，应该是一个全体的self-attention
+    - head&loss 
+      - 首先检查head有哪些，是不是和tasks tokens的类别是对应的
+      - 然后我们需要分别为每个head确定其输出的smplx参数类别和对应的维数
+        - 一个body pose head: 输出body pose参数
+        - 两个hand pose head: 分别输出左右手的hand pose参数
+        - shape head: 输出shape参数，这个直接和data里的'betas': betas,对应计算loss就可以了
+        - 维数对应原smplx的poses部分参数中的idx,详见preprocess中的方法
+          - [3:66]      body_pose (21个关节 × 3 = 63维)
+          - [66:111]    left_hand_pose (15个关节 × 3 = 45维)
+          - [111:156]   right_hand_pose (15个关节 × 3 = 45维)
+      - 检查head后从smplx regression得到的3D joint pos的方式是不是和preprocess里一致
+
+
+## 10.20 code building
+- baseline
+  - 之后确定fisheye camera的参数（参考原论文的参数设置形式），具体来对齐我们的render和我们的camera
+  - pipeline
+    - 暂时在训baseline的时候，先不crop circle(因为我们的鱼眼图像已经是正方形)
+    - 而且在loss里不使用任何2D loss, 因为不确定我们的鱼眼的数学模型, 这里generate 2D的结果可能不准确
+  - ViT backbone
+    - 初始化使用ViT发布模型的权重（与egowholebody一致），路径是pretrained_models/vitpose_base_coco_aic_mpii.pth
+    - undistorted部分保持与原代码一致
+  - key&loss
+    - 只使用3D joint loss，不用人任何2D loss
+    - key也是Heatmap3DNet，应该是只输出3D joint位置，与源代码保持一致
+- dual view
+  - 对于ego view image 
+    - pipeline
+      - 基本保持和我们的baseline完全一致, 不进行crop circle
+    - ego的fisheye vit backbone
+      - 同样初始化使用ViT发布模型的权重，路径同上pretrained_models/vitpose_base_coco_aic_mpii.pth
+      - undistorted部分保持与原代码一致
+      - 得到fisheye tokens
+  - 对于third view 
+    - pipeline
+      - 显然因为这个就是正常的相机照片, 所以不需要crop circle（TODO:检查）
+      - resize:由于通常人物在第三视角图像中占比较小, 而且后面我们回resize到256*256或 256*192进vit，人体太过模糊
+        - 因此正常情况我们需要mmdectect，参考来自smpler-X的文档
+        - 可以先忽略这部分，先保证我们的pipeline跑通
+        - 目前我们的做法就是先让其被resize为256*192就可以
+      - 其他to-tensor, normalize等保持一致,也便于后面concat tokens
+    - 3rd vit backbone
+      - 添加可学习的task tokens，参考文档的内容，并且我们这次也是添加很多个tokens,分别用于不同的部分（TODO:检查实现的是不是对的）
+        - 注意我们想要做包含不同预测参数的实验（比如只包括身体，包括身体和shape和手），因此task tokens包含哪些tokens是应该可以在config中设置的（对应的后面提到的head输出部分也要对应）
+        - 比如文档中所说shape token就用一个token表示，body pose token用18个token表示，手和脸也分别用对应数量的token表示，详见文档
+      - 这里我们使用标准的vit backbone，不进行任何undistort处理，并且同样使用预训练权重初始化pretrained_models/vitpose_base_coco_aic_mpii.pth。并且明确这里的参数和ego view的vit backbone是完全独立的
+      - 得到的tokens应该包含了task token和image tokens
+    - 注意一定要保证两者产生的token的dimension是一致的 （TODO:检查）
+  - dual view fusion
+    - 把ego view的tokens和third view的tokens（包括task token）进行concat
+    - 然后送入transformer进行融合，参数量我就先设定如下： 4-6 层编码器，特征维度 d=256-384（匹配 ViT-Base 输出），注意力头 8 个，融合方式（把所有的两个image的tokens和task tokens放在一起的transformer encoder）。参数量控制在 500-1500 万（ViT-Base 的 2-5%）
+    - TODO, 检查我们的实现是不是对的，是不是符合目的
+  - output
+    - 总的目的是输出smplx参数
+      - 如前所述，我们希望可以做不同版本的输出，因此我们要根据task token的不同，给出不同的head来输出不同的smplx参数（可以理解为每个task tokens对应一个head）
+    - 但今天可以训两个版本
+      - 一个是只包括body pose task tokens(18个)以及一个body pose head输出smplx参数中有关body pose 部分的参数（即不含手和脸的参数），同时计算3D joint pose（只有body pose的smplx参数应该足够计算3D joint pose了）与baseline进行对比
+      - 另一个是加上hand tokens（2个） 和shape token（1个），然后有三个head分别输出body pose参数，hand pose参数，shape参数，然后计算3D joint pose与baseline进行对比
+  - Loss （TODO:检查具体实现是不是对的）
+    - 暂时不使用2D loss, 只用smplx pose param loss，以及用这个pose计算的3D joint loss（3D joint的计算方式和我们预处理时用的方式一致，从而与pkl文件中的3D joint对齐）
+    - evaluation
+      - 主要看3D joint的MPJPE(即保持与baseline一致，与baseline进行对比）
+    - 

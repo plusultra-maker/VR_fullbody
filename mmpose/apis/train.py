@@ -205,6 +205,14 @@ def train_model(model,
         val_dataloader = build_dataloader(val_dataset, **dataloader_setting)
         eval_hook = DistEvalHook if distributed else EvalHook
         runner.register_hook(eval_hook(val_dataloader, **eval_cfg))
+        
+        # Register validation loss hook if compute_loss is enabled
+        from mmpose.core import EvalLossHook
+        if eval_cfg.get('compute_loss', False):
+            eval_loss_interval = eval_cfg.get('interval', 1)
+            eval_loss_hook = EvalLossHook(val_dataloader, interval=eval_loss_interval)
+            runner.register_hook(eval_loss_hook, priority='LOW')
+            logger.info(f'EvalLossHook registered with interval={eval_loss_interval}')
 
     if cfg.resume_from:
         runner.resume(cfg.resume_from)

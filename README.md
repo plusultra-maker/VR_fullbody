@@ -6,24 +6,22 @@
 ![image.png](image.png)
 
 
-### To Frank only
-With code at
-
-**right_allenware**
-
-```commandline
-/home/frank/Documents/codes/VR_egowholemocap
-```
-
-With dataset stored at
-```commandline
-/home/frank/Documents/datasets/EgoWholeBodyTestDataset
-```
-```commandline
-/home/frank/Documents/datasets/EgoWholeMocap
-```
+### Note for dual view
+new models structure: TO BE build:
+Let me explain this, basically this pipeline processes dual view input streams to predict SMPL-X parameters:
+ 
+- Egocentric Stream: A first-person fisheye image is geometrically undistorted into image patches. These patches are fed into a trainable ViT (ViT_ego) to produce egocentric feature tokens (T'_ego).
+- Third-Person Stream: A 3rd view image is converted into patches and concatenated with task tokens ( SMPLer-X pipeline). This sequence is processed by another ViT (SMPLer-X model, which can be fixed or trainable), yielding third-person view tokens (T'_3rd) and task tokens enriched with third-person information (T'_task).
+- Cross-View Fusion: The egocentric tokens (T'_ego), third-person tokens (T'_3rd), and the enriched task tokens (T'_task) are concatenated and passed through a lightweight, 3-layer Transformer for cross-view merging.
+- Parameter Regression: The fused task tokens (T''_task) are fed into a MLP head to regress the final SMPL-X parameters.
+- Overall, the idea of this pipeline is based on SMPLer-X, as they use added task tokens to extract pose information from image tokens, we add a lightweight transformer to further merge information from egoview. We have to use two separate ViT because of the different geometry on Fisheye.
 
 
+
+### For boyang
+- original egwholebody baseline
+  - cfg: configs/egofullbody/fisheye_vit/undistort_vit_heatmap_3d_boyang_baseline.py
+- new dual view model
 
 # Main Project
 [![](https://img.shields.io/badge/Paper-arXiv-green?style=plastic&logo=arXiv&logoColor=green)](https://arxiv.org/pdf/2311.16495.pdf)

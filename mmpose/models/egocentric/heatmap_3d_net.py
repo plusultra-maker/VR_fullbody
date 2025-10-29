@@ -121,8 +121,8 @@ class Heatmap3DNet(nn.Module):
         resize_z = self.voxel_size[2] / self.heatmap_shape[2]
         # resize the depth to real world space
         joint_coord[:, :, 2] = joint_coord[:, :, 2] * resize_z
-        # resize x and y to image space
-        joint_coord[:, :, 0] = joint_coord[:, :, 0] / self.heatmap_shape[0] * 1024 + 128
+        # resize x and y to image space (BEDLAM: 1024x1024, no offset needed)
+        joint_coord[:, :, 0] = joint_coord[:, :, 0] / self.heatmap_shape[0] * 1024
         joint_coord[:, :, 1] = joint_coord[:, :, 1] / self.heatmap_shape[1] * 1024
 
         # convert joint coord in fisheye space to joint coord in camera space
@@ -208,8 +208,8 @@ class Heatmap3DNet(nn.Module):
         resize_z = self.voxel_size[2] / self.heatmap_shape[2]
         # resize the depth to real world space
         joint_coord[:, :, 2] = joint_coord[:, :, 2] * resize_z
-        # resize x and y to image space
-        joint_coord[:, :, 0] = joint_coord[:, :, 0] / self.heatmap_shape[0] * 1024 + 128
+        # resize x and y to image space (BEDLAM: 1024x1024, no offset needed)
+        joint_coord[:, :, 0] = joint_coord[:, :, 0] / self.heatmap_shape[0] * 1024
         joint_coord[:, :, 1] = joint_coord[:, :, 1] / self.heatmap_shape[1] * 1024
 
         # convert joint coord in fisheye space to joint coord in camera space

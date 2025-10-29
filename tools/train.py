@@ -141,12 +141,21 @@ def main():
         _, world_size = get_dist_info()
         cfg.gpu_ids = range(world_size)
 
-    # create work_dir
-    mmcv.mkdir_or_exist(osp.abspath(cfg.work_dir))
-    # init the logger before other steps
+    # create work_dir with timestamp subdirectory
     timestamp = time.strftime('%Y%m%d_%H%M%S', time.localtime())
+    # Add timestamp subdirectory to work_dir
+    base_work_dir = cfg.work_dir
+    cfg.work_dir = osp.join(base_work_dir, timestamp)
+    mmcv.mkdir_or_exist(osp.abspath(cfg.work_dir))
+    
+    # init the logger before other steps
     log_file = osp.join(cfg.work_dir, f'{timestamp}.log')
     logger = get_root_logger(log_file=log_file, log_level=cfg.log_level)
+
+    # ✅ Save config to work_dir for easy comparison between experiments
+    config_save_path = osp.join(cfg.work_dir, f'{timestamp}_config.py')
+    cfg.dump(config_save_path)
+    logger.info(f'Config saved to {config_save_path}')
 
     # init the meta dict to record some important information such as
     # environment info and seed, which will be logged
@@ -161,6 +170,7 @@ def main():
 
     # log some basic info
     logger.info(f'Distributed training: {distributed}')
+    logger.info(f'Work directory: {cfg.work_dir}')
     logger.info(f'Config:\n{cfg.pretty_text}')
 
     # set random seeds
