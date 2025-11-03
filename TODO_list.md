@@ -1,3 +1,22 @@
+## 11.3
+- 实验
+  - old method (smplx params direct output)
+    - 首先之前的方法scale up看起来效果不错
+    - 但hand的方面在val上表现还是比较差
+    - 首先一部分原因是因为wholebody 3D joint的写法很难指导精准的hand
+    - 因此一个简单的尝试是把whole body 3D joint 换成 hand local 3D joint
+      - 其实就是简单的在pkl data里分别存 hand local 3D joint，然后计算的loss和val的hand mpjpe都减去hand root joint的位置
+      - 所以说把现有的whole body 3D joint拆分开， 第一部分就是所有的smplx body joint(0-24), 第二left hand local joint(25-39)(要减去left_wrist(20) joint位置), 第三right hand local joint(40-54)(要减去right_wrist(21) joint位置)
+        - 然后分别保存为smplx body joint, left hand local joint, right hand local joint
+        - 保留已有的mo2cap2 3D joint不变(为了与baseline对比)
+    - 然后之前说的cross-view的positional embedding考虑加上
+      - 最好体现出两个view的区别，task token就不加了（因为本身是可学习的）
+  - IKNet
+    - 首先目前的body pose的准确性其实还是不错的了，不过不妨试试IKNet,这可以允许我们用更多数据
+    - hand 部分
+      - 首先要加上一个preprocess过程，来detect hand bbox。
+      - 这时候hand部分就可以改成还原为pca参数
+
 ## 10.29
 - code
   - 再对比一下和SMPLer-X的loss，看看有没有什么方法来减少过拟合程度
