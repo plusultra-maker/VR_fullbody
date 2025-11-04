@@ -71,6 +71,91 @@ def load_smplx_model(smplx_model_dir, gender='neutral', device='cuda'):
     return model
 
 
+def extract_body_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取身体25个关节（索引 0-24）
+    
+    ⭐ 与preprocess完全一致的实现 ⭐
+    
+    Args:
+        smplx_joints (Tensor): SMPLX joints (B, 127, 3)
+    
+    Returns:
+        smplx_body_joints (Tensor): Body joints (B, 25, 3)，以pelvis为原点
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:, :55, :].clone()  # (B, 55, 3)
+    
+    # 转换为pelvis局部坐标系
+    pelvis_pos = smplx_joints[:, 0:1, :]  # (B, 1, 3)
+    wholebody_joints = wholebody_joints - pelvis_pos  # 广播减法
+    
+    # 提取身体部分（前25个关节）
+    smplx_body_joints = wholebody_joints[:, :25, :]  # (B, 25, 3)
+    
+    return smplx_body_joints
+
+
+def extract_left_hand_local_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取左手15个关节（索引 25-39）
+    
+    ⭐ 重要：返回的是以left_wrist为原点的局部坐标系 ⭐
+    ⭐ 与preprocess完全一致的实现 ⭐
+    
+    Args:
+        smplx_joints (Tensor): SMPLX joints (B, 127, 3)
+    
+    Returns:
+        left_hand_local_joints (Tensor): Left hand joints (B, 15, 3)，以left_wrist为原点
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:, :55, :].clone()  # (B, 55, 3)
+    
+    # 第一步：转换为pelvis局部坐标系
+    pelvis_pos = smplx_joints[:, 0:1, :]  # (B, 1, 3)
+    wholebody_joints = wholebody_joints - pelvis_pos
+    
+    # 第二步：提取左手关节（索引 25-39）
+    left_hand_joints = wholebody_joints[:, 25:40, :]  # (B, 15, 3)
+    
+    # 第三步：转换为left_wrist局部坐标系
+    left_wrist_local = wholebody_joints[:, 20:21, :]  # (B, 1, 3) left_wrist在pelvis局部坐标系中的位置
+    left_hand_local_joints = left_hand_joints - left_wrist_local
+    
+    return left_hand_local_joints
+
+
+def extract_right_hand_local_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取右手15个关节（索引 40-54）
+    
+    ⭐ 重要：返回的是以right_wrist为原点的局部坐标系 ⭐
+    ⭐ 与preprocess完全一致的实现 ⭐
+    
+    Args:
+        smplx_joints (Tensor): SMPLX joints (B, 127, 3)
+    
+    Returns:
+        right_hand_local_joints (Tensor): Right hand joints (B, 15, 3)，以right_wrist为原点
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:, :55, :].clone()  # (B, 55, 3)
+    
+    # 第一步：转换为pelvis局部坐标系
+    pelvis_pos = smplx_joints[:, 0:1, :]  # (B, 1, 3)
+    wholebody_joints = wholebody_joints - pelvis_pos
+    
+    # 第二步：提取右手关节（索引 40-54）
+    right_hand_joints = wholebody_joints[:, 40:55, :]  # (B, 15, 3)
+    
+    # 第三步：转换为right_wrist局部坐标系
+    right_wrist_local = wholebody_joints[:, 21:22, :]  # (B, 1, 3) right_wrist在pelvis局部坐标系中的位置
+    right_hand_local_joints = right_hand_joints - right_wrist_local
+    
+    return right_hand_local_joints
+
+
 class SMPLXForwardKinematics(nn.Module):
     """
     SMPLX前向运动学模块（简化版）
@@ -124,7 +209,7 @@ class SMPLXForwardKinematics(nn.Module):
     
     def forward(self, body_pose, global_orient, betas, left_hand_pose=None, right_hand_pose=None):
         """
-        SMPLX前向传播（完全对齐preprocess_bedlam_dual_with_bbox.py的实现）
+        SMPLX前向传播（支持hand poses）
         
         由于SMPLX模型的batch_size必须与输入匹配，这里采用循环处理每个样本
         
@@ -132,8 +217,8 @@ class SMPLXForwardKinematics(nn.Module):
             body_pose (Tensor): Body pose parameters (B, 63)
             global_orient (Tensor): Global orientation (B, 3)
             betas (Tensor): Shape parameters (B, 10)
-            left_hand_pose (Tensor, optional): Left hand pose (B, 45). Default: zeros
-            right_hand_pose (Tensor, optional): Right hand pose (B, 45). Default: zeros
+            left_hand_pose (Tensor, optional): Left hand pose (B, 45). If None, uses zeros.
+            right_hand_pose (Tensor, optional): Right hand pose (B, 45). If None, uses zeros.
         
         Returns:
             joints_3d (Tensor): 3D joint positions (B, 127, 3)
@@ -142,15 +227,15 @@ class SMPLXForwardKinematics(nn.Module):
             raise RuntimeError("SMPLX model not loaded!")
         
         batch_size = body_pose.shape[0]
+        device = body_pose.device
         
-        # 准备hand poses（如果未提供则使用0）
+        # 如果没有提供hand poses，使用dummy zeros
         if left_hand_pose is None:
-            left_hand_pose = torch.zeros(batch_size, 45, device=self.device)
+            left_hand_pose = torch.zeros(batch_size, 45, device=device)
         if right_hand_pose is None:
-            right_hand_pose = torch.zeros(batch_size, 45, device=self.device)
+            right_hand_pose = torch.zeros(batch_size, 45, device=device)
         
-        # 准备transl（对local joints没有影响）
-        transl = torch.zeros(3, device=self.device)
+        transl = torch.zeros(3, device=device)
         
         # 逐个样本处理（照搬preprocessing script的单样本处理方式）
         all_joints = []
@@ -188,80 +273,17 @@ class SMPLXForwardKinematics(nn.Module):
     def extract_mo2cap2_joints(self, joints_3d):
         """
         从SMPLX 127个关节中提取Mo2Cap2 15个关节
-        （完全对齐preprocess_bedlam_dual_with_bbox.py的实现）
-        
-        Mo2Cap2关节定义:
-        0: neck, 1: right_shoulder, 2: right_elbow, 3: right_wrist,
-        4: left_shoulder, 5: left_elbow, 6: left_wrist,
-        7: right_hip, 8: right_knee, 9: right_ankle, 10: right_foot,
-        11: left_hip, 12: left_knee, 13: left_ankle, 14: left_foot
+        （照搬preprocess_my_bedlam_data.py的实现）
         
         Args:
             joints_3d (Tensor): SMPLX joints (B, 127, 3)
         
         Returns:
-            mo2cap2_joints (Tensor): Mo2Cap2 joints (B, 15, 3) in local coordinates
+            mo2cap2_joints (Tensor): Mo2Cap2 joints (B, 15, 3)
         """
-        # 使用预处理脚本中的正确映射
-        # SMPLX到Mo2Cap2的映射（基于关节名称匹配）
-        mo2cap2_from_smplx_mapping = [
-            12,  # Mo2Cap2[0]: neck          <- SMPLX[12]: neck
-            17,  # Mo2Cap2[1]: right_shoulder <- SMPLX[17]: right_shoulder
-            19,  # Mo2Cap2[2]: right_elbow    <- SMPLX[19]: right_elbow
-            21,  # Mo2Cap2[3]: right_wrist    <- SMPLX[21]: right_wrist
-            16,  # Mo2Cap2[4]: left_shoulder  <- SMPLX[16]: left_shoulder
-            18,  # Mo2Cap2[5]: left_elbow     <- SMPLX[18]: left_elbow
-            20,  # Mo2Cap2[6]: left_wrist     <- SMPLX[20]: left_wrist
-             2,  # Mo2Cap2[7]: right_hip      <- SMPLX[2]:  right_hip
-             5,  # Mo2Cap2[8]: right_knee     <- SMPLX[5]:  right_knee
-             8,  # Mo2Cap2[9]: right_ankle    <- SMPLX[8]:  right_ankle
-            11,  # Mo2Cap2[10]: right_foot    <- SMPLX[11]: right_foot
-             1,  # Mo2Cap2[11]: left_hip      <- SMPLX[1]:  left_hip
-             4,  # Mo2Cap2[12]: left_knee     <- SMPLX[4]:  left_knee
-             7,  # Mo2Cap2[13]: left_ankle    <- SMPLX[7]:  left_ankle
-            10,  # Mo2Cap2[14]: left_foot     <- SMPLX[10]: left_foot
-        ]
-        
-        # 提取mo2cap2关节
-        mo2cap2_joints = joints_3d[:, mo2cap2_from_smplx_mapping, :]  # (B, 15, 3)
-        
-        # 转换为local坐标：减去pelvis (index 0)，使根关节在原点
-        # 与preprocessing完全一致
-        pelvis_pos = joints_3d[:, 0:1, :]  # (B, 1, 3) 保持维度用于广播
-        mo2cap2_joints = mo2cap2_joints - pelvis_pos  # (B, 15, 3)
-        
-        return mo2cap2_joints
-    
-    def extract_wholebody_joints(self, joints_3d):
-        """
-        从SMPLX 127个关节中提取Wholebody 55个关节
-        （完全对齐preprocess_bedlam_dual_with_bbox.py的实现）
-        
-        包含：
-        - 0-24: 身体25个关节 (pelvis, hips, spine, knees, ankles, feet, neck, collars, head, shoulders, elbows, wrists, jaw, eyes)
-        - 25-39: 左手15个关节 (left_index/middle/pinky/ring/thumb各3个，共15个)
-        - 40-54: 右手15个关节 (right_index/middle/pinky/ring/thumb各3个，共15个)
-        
-        总计：55个关节
-        
-        Args:
-            joints_3d (Tensor): SMPLX joints (B, 127, 3)
-        
-        Returns:
-            wholebody_joints (Tensor): Wholebody joints (B, 55, 3) in local coordinates
-        """
-        # 直接取前55个关节，SMPLX FK输出中这55个是完整的wholebody表示
-        # 0-24: 身体 (25个)
-        # 25-39: 左手 (15个)
-        # 40-54: 右手 (15个)
-        wholebody_joints = joints_3d[:, :55, :]  # (B, 55, 3)
-        
-        # 转换为local坐标：减去pelvis (index 0)，使根关节在原点
-        # 与preprocessing完全一致
-        pelvis_pos = joints_3d[:, 0:1, :]  # (B, 1, 3) 保持维度用于广播
-        wholebody_joints = wholebody_joints - pelvis_pos  # (B, 55, 3)
-        
-        return wholebody_joints
+        # 使用预处理脚本中的索引
+        mo2cap2_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 18]
+        return joints_3d[:, mo2cap2_indices, :]
 
 
 def compute_mpjpe(pred_joints, target_joints, align_root=False):
@@ -348,7 +370,7 @@ def compute_pa_mpjpe(pred_joints, target_joints):
 
 
 # 便捷函数：直接从SMPLX参数计算3D joints
-def smplx_to_joints(smplx_params, smplx_fk_module, extract_mo2cap2=False, extract_wholebody=False):
+def smplx_to_joints(smplx_params, smplx_fk_module, extract_mo2cap2=True):
     """
     从SMPLX参数字典计算3D关节（简化版）
     
@@ -359,10 +381,9 @@ def smplx_to_joints(smplx_params, smplx_fk_module, extract_mo2cap2=False, extrac
             - 'betas' or 'shape': (B, 10)
         smplx_fk_module (SMPLXForwardKinematics): SMPLX FK模块
         extract_mo2cap2 (bool): 是否只返回Mo2Cap2 15个关节
-        extract_wholebody (bool): 是否只返回Wholebody 55个关节（优先级高于extract_mo2cap2）
     
     Returns:
-        joints_3d (Tensor): 3D关节 (B, 15, 3) or (B, 55, 3) or (B, 127, 3)
+        joints_3d (Tensor): 3D关节 (B, 15, 3) or (B, 127, 3)
     """
     # SMPLX前向（只需要body_pose, global_orient, betas）
     joints_3d = smplx_fk_module(
@@ -371,10 +392,8 @@ def smplx_to_joints(smplx_params, smplx_fk_module, extract_mo2cap2=False, extrac
         betas=smplx_params.get('shape', smplx_params.get('betas')),
     )
     
-    # 提取特定关节子集（wholebody优先级高于mo2cap2）
-    if extract_wholebody:
-        joints_3d = smplx_fk_module.extract_wholebody_joints(joints_3d)
-    elif extract_mo2cap2:
+    # 提取Mo2Cap2关节
+    if extract_mo2cap2:
         joints_3d = smplx_fk_module.extract_mo2cap2_joints(joints_3d)
     
     return joints_3d

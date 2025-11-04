@@ -15,6 +15,7 @@ Architecture Pipeline:
 
 import torch
 import torch.nn as nn
+import numpy as np
 from collections import OrderedDict
 
 from mmpose.core.evaluation import pose_pck_accuracy
@@ -212,9 +213,54 @@ class DualViewPose(BasePose):
         
         # 6. Extract GT 3D joints from img_metas (if available)
         target_joints_3d_mo2cap2 = None
-        target_joints_3d_wholebody = None
+        target_joints_3d_body = None
+        target_joints_3d_left_hand = None
+        target_joints_3d_right_hand = None
+        target_joints_3d_wholebody = None  # 保留兼容性
         
         if img_metas is not None:
+            # Handle DataContainer wrapping (validation phase uses DataContainer)
+            if hasattr(img_metas, 'data'):
+                img_metas = img_metas.data
+            
+            # Extract mo2cap2 joints (15 body joints, for baseline comparison)
+            if isinstance(img_metas, list) and len(img_metas) > 0:
+                if 'mo2cap2_local_joints' in img_metas[0]:
+                    mo2cap2_list = [meta['mo2cap2_local_joints'] for meta in img_metas]
+                    target_joints_3d_mo2cap2 = torch.stack([
+                        torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
+                        for j in mo2cap2_list
+                    ]).to(pov_img.device)  # (B, 15, 3)
+                
+                # ⭐ 提取新的拆分关节GT
+                if 'smplx_body_joints' in img_metas[0]:
+                    body_list = [meta['smplx_body_joints'] for meta in img_metas]
+                    target_joints_3d_body = torch.stack([
+                        torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
+                        for j in body_list
+                    ]).to(pov_img.device)  # (B, 25, 3)
+                
+                if 'left_hand_local_joints' in img_metas[0]:
+                    left_hand_list = [meta['left_hand_local_joints'] for meta in img_metas]
+                    target_joints_3d_left_hand = torch.stack([
+                        torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
+                        for j in left_hand_list
+                    ]).to(pov_img.device)  # (B, 15, 3)
+                
+                if 'right_hand_local_joints' in img_metas[0]:
+                    right_hand_list = [meta['right_hand_local_joints'] for meta in img_metas]
+                    target_joints_3d_right_hand = torch.stack([
+                        torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
+                        for j in right_hand_list
+                    ]).to(pov_img.device)  # (B, 15, 3)
+                
+                # 保留wholebody（兼容性）
+                if 'wholebody_local_joints' in img_metas[0]:
+                    wholebody_list = [meta['wholebody_local_joints'] for meta in img_metas]
+                    target_joints_3d_wholebody = torch.stack([
+                        torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
+                        for j in wholebody_list
+                    ]).to(pov_img.device)  # (B, 55, 3)
             try:
                 # ⭐⭐⭐ 关键修复：正确处理DataContainer的嵌套list结构 ⭐⭐⭐
                 from mmcv.parallel import DataContainer
@@ -266,8 +312,11 @@ class DualViewPose(BasePose):
             output, 
             target, 
             target_weight,
-            target_joints_3d_mo2cap2=target_joints_3d_mo2cap2,      # 传递mo2cap2 GT joints
-            target_joints_3d_wholebody=target_joints_3d_wholebody,  # 传递wholebody GT joints
+            target_joints_3d_mo2cap2=target_joints_3d_mo2cap2,      # Mo2Cap2 15关节（baseline对比）
+            target_joints_3d_body=target_joints_3d_body,            # ⭐ Body 25关节
+            target_joints_3d_left_hand=target_joints_3d_left_hand,  # ⭐ 左手15关节（local）
+            target_joints_3d_right_hand=target_joints_3d_right_hand,# ⭐ 右手15关节（local）
+            target_joints_3d_wholebody=target_joints_3d_wholebody,  # 已弃用（保留兼容性）
         )
         
         # 9. Add any additional losses if needed
@@ -316,16 +365,27 @@ class DualViewPose(BasePose):
         smplx_params = self.smplx_head(fused_task_tokens)
         
         # 7. Compute 3D joints from SMPLX params for evaluation
-        # ⭐ 输出两种关节：mo2cap2 (15关节) 和 wholebody (55关节)
+        # ⭐ 输出新的拆分关节：mo2cap2, body, left_hand, right_hand
         pred_joints_3d_mo2cap2 = None
-        pred_joints_3d_wholebody = None
+        pred_joints_3d_body = None
+        pred_joints_3d_left_hand = None
+        pred_joints_3d_right_hand = None
+        pred_joints_3d_wholebody = None  # 保留兼容性
+        
         gt_joints_3d_mo2cap2 = None
-        gt_joints_3d_wholebody = None
+        gt_joints_3d_body = None
+        gt_joints_3d_left_hand = None
+        gt_joints_3d_right_hand = None
+        gt_joints_3d_wholebody = None  # 保留兼容性
         gt_smplx_params = None
         
         if hasattr(self.smplx_head, 'smplx_fk') and self.smplx_head.smplx_fk is not None:
             try:
-                import torch
+                from mmpose.utils.smplx_utils import (
+                    extract_body_joints, 
+                    extract_left_hand_local_joints, 
+                    extract_right_hand_local_joints
+                )
                 
                 # ⭐⭐⭐ 关键：与training保持一致，使用global_orient=0 ⭐⭐⭐
                 # Compute full SMPLX joints (B, 127, 3)
@@ -341,27 +401,56 @@ class DualViewPose(BasePose):
                     right_hand_pose=smplx_params['right_hand_pose'],
                 )  # (B, 127, 3)
                 
-                # Extract mo2cap2 joints (15 joints)
+                # Extract mo2cap2 joints (15 joints) - for baseline comparison
                 pred_joints_3d_mo2cap2 = self.smplx_head.smplx_fk.extract_mo2cap2_joints(pred_joints_full)
                 
-                # Extract wholebody joints (55 joints)
+                # ⭐ Extract new split joints
+                pred_joints_3d_body = extract_body_joints(pred_joints_full)  # (B, 25, 3)
+                pred_joints_3d_left_hand = extract_left_hand_local_joints(pred_joints_full)  # (B, 15, 3)
+                pred_joints_3d_right_hand = extract_right_hand_local_joints(pred_joints_full)  # (B, 15, 3)
+                
+                # Extract wholebody joints (55 joints) - for compatibility
                 pred_joints_3d_wholebody = self.smplx_head.smplx_fk.extract_wholebody_joints(pred_joints_full)
                 
                 # Extract GT 3D joints and SMPLX params from img_metas
                 if img_metas is not None:
                     mo2cap2_joints_list = []
+                    body_joints_list = []
+                    left_hand_joints_list = []
+                    right_hand_joints_list = []
                     wholebody_joints_list = []
                     gt_params = {}  # 存储GT SMPLX参数
                     
                     for meta in img_metas:
-                        # GT mo2cap2 joints (15, 3)
+                        # GT mo2cap2 joints (15, 3) - baseline comparison
                         if 'mo2cap2_local_joints' in meta:
                             joints = meta['mo2cap2_local_joints']
                             if not isinstance(joints, torch.Tensor):
                                 joints = torch.tensor(joints, dtype=torch.float32)
                             mo2cap2_joints_list.append(joints)
                         
-                        # GT wholebody joints (55, 3)
+                        # ⭐ GT body joints (25, 3)
+                        if 'smplx_body_joints' in meta:
+                            joints = meta['smplx_body_joints']
+                            if not isinstance(joints, torch.Tensor):
+                                joints = torch.tensor(joints, dtype=torch.float32)
+                            body_joints_list.append(joints)
+                        
+                        # ⭐ GT left hand joints (15, 3) - local to wrist
+                        if 'left_hand_local_joints' in meta:
+                            joints = meta['left_hand_local_joints']
+                            if not isinstance(joints, torch.Tensor):
+                                joints = torch.tensor(joints, dtype=torch.float32)
+                            left_hand_joints_list.append(joints)
+                        
+                        # ⭐ GT right hand joints (15, 3) - local to wrist
+                        if 'right_hand_local_joints' in meta:
+                            joints = meta['right_hand_local_joints']
+                            if not isinstance(joints, torch.Tensor):
+                                joints = torch.tensor(joints, dtype=torch.float32)
+                            right_hand_joints_list.append(joints)
+                        
+                        # GT wholebody joints (55, 3) - for compatibility
                         if 'wholebody_local_joints' in meta:
                             joints = meta['wholebody_local_joints']
                             if not isinstance(joints, torch.Tensor):
@@ -382,6 +471,15 @@ class DualViewPose(BasePose):
                     # Stack GT joints
                     if len(mo2cap2_joints_list) > 0:
                         gt_joints_3d_mo2cap2 = torch.stack(mo2cap2_joints_list).to(device)
+                    
+                    if len(body_joints_list) > 0:
+                        gt_joints_3d_body = torch.stack(body_joints_list).to(device)
+                    
+                    if len(left_hand_joints_list) > 0:
+                        gt_joints_3d_left_hand = torch.stack(left_hand_joints_list).to(device)
+                    
+                    if len(right_hand_joints_list) > 0:
+                        gt_joints_3d_right_hand = torch.stack(right_hand_joints_list).to(device)
                     
                     if len(wholebody_joints_list) > 0:
                         gt_joints_3d_wholebody = torch.stack(wholebody_joints_list).to(device)
@@ -408,7 +506,25 @@ class DualViewPose(BasePose):
         if gt_joints_3d_mo2cap2 is not None:
             results['keypoints_3d_mo2cap2_gt'] = gt_joints_3d_mo2cap2.detach().cpu().numpy()  # (B, 15, 3)
         
-        # ⭐ Add wholebody joints (55 joints) for evaluation
+        # ⭐ Add body joints (25 joints) - NEW
+        if pred_joints_3d_body is not None:
+            results['keypoints_3d_body'] = pred_joints_3d_body.detach().cpu().numpy()  # (B, 25, 3)
+        if gt_joints_3d_body is not None:
+            results['keypoints_3d_body_gt'] = gt_joints_3d_body.detach().cpu().numpy()  # (B, 25, 3)
+        
+        # ⭐ Add left hand joints (15 joints) - NEW
+        if pred_joints_3d_left_hand is not None:
+            results['keypoints_3d_left_hand'] = pred_joints_3d_left_hand.detach().cpu().numpy()  # (B, 15, 3)
+        if gt_joints_3d_left_hand is not None:
+            results['keypoints_3d_left_hand_gt'] = gt_joints_3d_left_hand.detach().cpu().numpy()  # (B, 15, 3)
+        
+        # ⭐ Add right hand joints (15 joints) - NEW
+        if pred_joints_3d_right_hand is not None:
+            results['keypoints_3d_right_hand'] = pred_joints_3d_right_hand.detach().cpu().numpy()  # (B, 15, 3)
+        if gt_joints_3d_right_hand is not None:
+            results['keypoints_3d_right_hand_gt'] = gt_joints_3d_right_hand.detach().cpu().numpy()  # (B, 15, 3)
+        
+        # ⭐ Add wholebody joints (55 joints) for compatibility
         if pred_joints_3d_wholebody is not None:
             results['keypoints_3d_wholebody'] = pred_joints_3d_wholebody.detach().cpu().numpy()  # (B, 55, 3)
         if gt_joints_3d_wholebody is not None:

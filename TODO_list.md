@@ -1,3 +1,8 @@
+## 11.4
+- 新的3种joint set的
+- check grad_norm的意义
+- positional embedding还没加上，加了拿新的试一试
+
 ## 11.3
 - 实验
   - old method (smplx params direct output)
@@ -11,6 +16,7 @@
         - 保留已有的mo2cap2 3D joint不变(为了与baseline对比)
     - 然后之前说的cross-view的positional embedding考虑加上
       - 最好体现出两个view的区别，task token就不加了（因为本身是可学习的）
+    - check grad_norm的意义
   - IKNet
     - 首先目前的body pose的准确性其实还是不错的了，不过不妨试试IKNet,这可以允许我们用更多数据
     - hand 部分

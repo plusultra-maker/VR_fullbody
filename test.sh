@@ -1,7 +1,7 @@
 cd /home/boyang_intern/VR_fullbody && CUDA_VISIBLE_DEVICES=5 \
     python tools/test.py \
     configs/egofullbody/bedlam_dual_view_test.py \
-    work_dirs/bedlam_dual_view_train/20251028_112732/latest.pth \
+    work_dirs/bedlam_dual_view_train/20251104_015040/latest.pth \
     --cfg-options evaluation.save_predictions=True
 
 sleep 3

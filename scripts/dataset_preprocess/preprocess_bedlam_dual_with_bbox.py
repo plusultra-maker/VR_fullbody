@@ -27,8 +27,11 @@ BEDLAM Dual-View数据预处理脚本（含Bbox预计算）
             'bbox_3rd_raw': [x1, y1, x2, y2, score],  # 原始检测结果 (XYXY格式)
             'depth_path': None,
             'seg_path': None,
-            'mo2cap2_local_joints': (15, 3),  # Mo2Cap2 子集 (15个关键点)
-            'wholebody_local_joints': (55, 3),  # Wholebody (55个关节: 25身体+15左手+15右手，SMPLX原始结果)
+            'mo2cap2_local_joints': (15, 3),  # Mo2Cap2 子集 (15个关键点)，以pelvis为原点
+            'smplx_body_joints': (25, 3),  # SMPLX身体关节 (0-24)，以pelvis为原点
+            'left_hand_local_joints': (15, 3),  # 左手关节 (25-39)，以left_wrist为原点 ⭐
+            'right_hand_local_joints': (15, 3),  # 右手关节 (40-54)，以right_wrist为原点 ⭐
+            'wholebody_local_joints': (55, 3),  # Wholebody (55个关节: 25身体+15左手+15右手，以pelvis为原点，已弃用)
             'smplx_params': {...}
         },
         ...
@@ -190,9 +193,11 @@ def init_mmdet_detector(det_config=None, det_checkpoint=None, device='cuda'):
     
     Returns:
         model: MMDet检测器模型
+        config: 修改后的完整 config 对象（用于 inference）
     """
     try:
         from mmdet.apis import init_detector
+        import mmcv  # 用于加载和修改 config
     except ImportError:
         print("❌ Error: mmdet not installed. Install with: pip install mmdet")
         sys.exit(1)
@@ -216,13 +221,54 @@ def init_mmdet_detector(det_config=None, det_checkpoint=None, device='cuda'):
         print("Please download Faster R-CNN weights from MMDetection model zoo")
         sys.exit(1)
     
-    print(f"   Loading detector: {os.path.basename(det_checkpoint)}")
-    model = init_detector(det_config, det_checkpoint, device=device)
+    # 🔧 加载 config 并应用兼容性 patch（针对 mmdet 2.x）
+    config = mmcv.Config.fromfile(det_config)
     
-    return model
+    # Patch 1: 解决 test_cfg 重复冲突（如果存在顶层 test_cfg）
+    if config.get('test_cfg') is not None and config.model.get('test_cfg') is not None:
+        config.model.test_cfg = config.test_cfg  # 合并到 model
+        config.test_cfg = None  # 删除顶层
+        print("✅ test_cfg conflict fixed for mmdet 2.x!")
+    
+    # Patch 2: 删除 model 中的 data_preprocessor（mmdet 2.x 不支持，3.x 引入）
+    if hasattr(config.model, 'data_preprocessor'):
+        del config.model.data_preprocessor
+        print("✅ data_preprocessor removed for mmdet 2.x compatibility!")
+    
+    # Patch 3: 确保 data.test.pipeline 存在（mmdet 2.x inference 需要）
+    if config.get('data') is None:
+        config.data = mmcv.ConfigDict()
+    if config.data.get('test') is None:
+        config.data.test = mmcv.ConfigDict()
+    if not config.data.test.get('pipeline'):
+        # 添加标准 test pipeline（LoadImageFromFile + 基本 transform）
+        # 注意：必须使用 ConfigDict 而不是普通 dict，因为 mmdet 2.x inference_detector 需要属性访问
+        config.data.test.pipeline = [
+            mmcv.ConfigDict(type='LoadImageFromFile'),  # 加载图像
+            mmcv.ConfigDict(type='MultiScaleFlipAug',
+                 img_scale=(1333, 800),  # 默认 scale
+                 flip=False,
+                 transforms=[
+                     mmcv.ConfigDict(type='Resize', keep_ratio=True),
+                     mmcv.ConfigDict(type='RandomFlip'),
+                     mmcv.ConfigDict(type='Normalize', mean=[123.675, 116.28, 103.53], 
+                          std=[58.395, 57.12, 57.375], to_rgb=True),
+                     mmcv.ConfigDict(type='Pad', size_divisor=32),
+                     mmcv.ConfigDict(type='ImageToTensor', keys=['img']),
+                     mmcv.ConfigDict(type='Collect', keys=['img']),
+                 ])
+        ]
+        print("✅ Standard test pipeline added for mmdet 2.x inference!")
+    
+    # 🔧 传入修改后的 config 对象（而非路径）
+    print(f"   Loading detector: {os.path.basename(det_checkpoint)}")
+    model = init_detector(config, det_checkpoint, device=device)
+    
+    # 返回 model 和 config（用于后续 inference_detector）
+    return model, config
 
 
-def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda'):
+def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda', detector_config=None):
     """
     批量检测图片中的人物bbox（GPU加速）
     
@@ -231,6 +277,7 @@ def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda'):
         img_paths: 图片路径列表
         conf_thr: 置信度阈值
         device: 'cuda' or 'cpu'
+        detector_config: mmdet config 对象（用于处理 mmdet 2.x inference）
     
     Returns:
         bboxes: list of bbox [x1, y1, x2, y2, score] 或 None
@@ -254,8 +301,11 @@ def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda'):
     if len(imgs) == 0:
         return [None] * len(img_paths)
     
-    # 批量检测
-    results = inference_detector(detector, imgs)
+    # 批量检测（mmdet 2.x 需要 config 对象）
+    if detector_config is not None:
+        results = inference_detector(detector, imgs)
+    else:
+        results = inference_detector(detector, imgs)
     
     # 处理结果
     bboxes = [None] * len(img_paths)
@@ -294,6 +344,32 @@ def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda'):
             bbox = np.concatenate([person_bboxes[best_idx], [person_scores[best_idx]]])
             
             bboxes[original_idx] = bbox
+        else:
+            # 兼容 MMDet 2.x 格式（numpy arrays）
+            bbox_result = result
+            
+            if isinstance(bbox_result, (tuple, list)):
+                # 格式: (bbox_result_per_class, segm_result_per_class)
+                bbox_result = bbox_result[0]
+            
+            # 提取person类别的bbox（COCO中类别0是person）
+            if isinstance(bbox_result, (list, tuple)) and len(bbox_result) > 0:
+                person_bboxes = bbox_result[0]  # 类别0是person
+                
+                if len(person_bboxes) == 0:
+                    continue
+                
+                # 过滤置信度低的检测
+                valid_bboxes = person_bboxes[person_bboxes[:, 4] >= conf_thr]
+                
+                if len(valid_bboxes) == 0:
+                    continue
+                
+                # 选择置信度最高的bbox
+                best_idx = np.argmax(valid_bboxes[:, 4])
+                bbox = valid_bboxes[best_idx]  # [x1, y1, x2, y2, score]
+                
+                bboxes[original_idx] = bbox
     
     return bboxes
 
@@ -542,6 +618,8 @@ def extract_wholebody_joints(smplx_joints):
     - 40-54: 右手15个关节 (right_index/middle/pinky/ring/thumb各3个，共15个)
     
     总计：55个关节
+    
+    ⚠️ 已弃用：建议使用 extract_body_joints, extract_left_hand_local_joints, extract_right_hand_local_joints
     """
     # 直接取前55个关节，SMPLX FK输出中这55个是完整的wholebody表示
     # 0-24: 身体 (25个)
@@ -556,6 +634,91 @@ def extract_wholebody_joints(smplx_joints):
     wholebody_joints = wholebody_joints - pelvis_pos  # 广播减法
     
     return wholebody_joints
+
+
+def extract_body_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取身体25个关节（索引 0-24）
+    
+    ⭐ 重要：先对所有55个关节做pelvis局部化，再提取body部分，确保数据一致性 ⭐
+    
+    包含：
+    - pelvis, hips, spine, knees, ankles, feet, neck, collars, head, shoulders, elbows, wrists, jaw, eyes
+    
+    Returns:
+        smplx_body_joints: (25, 3) numpy array，以pelvis为原点的局部坐标系
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:55].copy()  # (55, 3) 显式拷贝，避免修改原数组
+    
+    # 转换为pelvis局部坐标系（对所有55个关节）
+    pelvis_pos = smplx_joints[0]  # (3,)
+    wholebody_joints = wholebody_joints - pelvis_pos  # 广播减法
+    
+    # 提取身体部分（前25个关节）
+    smplx_body_joints = wholebody_joints[:25]  # (25, 3)
+    
+    return smplx_body_joints
+
+
+def extract_left_hand_local_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取左手15个关节（索引 25-39）
+    
+    ⭐ 重要：返回的是以left_wrist为原点的局部坐标系 ⭐
+    ⭐ 先对所有55个关节做pelvis局部化，再对手部做wrist局部化 ⭐
+    
+    包含：
+    - left_index/middle/pinky/ring/thumb各3个关节（MCP, PIP, DIP），共15个
+    
+    Returns:
+        left_hand_local_joints: (15, 3) numpy array，以left_wrist (index 20)为原点的局部坐标系
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:55].copy()  # (55, 3) 显式拷贝
+    
+    # 第一步：转换为pelvis局部坐标系
+    pelvis_pos = smplx_joints[0]  # (3,)
+    wholebody_joints = wholebody_joints - pelvis_pos
+    
+    # 第二步：提取左手关节（索引 25-39）
+    left_hand_joints = wholebody_joints[25:40]  # (15, 3)
+    
+    # 第三步：转换为left_wrist局部坐标系
+    left_wrist_local = wholebody_joints[20]  # left_wrist在pelvis局部坐标系中的位置
+    left_hand_local_joints = left_hand_joints - left_wrist_local
+    
+    return left_hand_local_joints
+
+
+def extract_right_hand_local_joints(smplx_joints):
+    """
+    从SMPLX 127个关节中提取右手15个关节（索引 40-54）
+    
+    ⭐ 重要：返回的是以right_wrist为原点的局部坐标系 ⭐
+    ⭐ 先对所有55个关节做pelvis局部化，再对手部做wrist局部化 ⭐
+    
+    包含：
+    - right_index/middle/pinky/ring/thumb各3个关节（MCP, PIP, DIP），共15个
+    
+    Returns:
+        right_hand_local_joints: (15, 3) numpy array，以right_wrist (index 21)为原点的局部坐标系
+    """
+    # 提取前55个关节（wholebody）
+    wholebody_joints = smplx_joints[:55].copy()  # (55, 3) 显式拷贝
+    
+    # 第一步：转换为pelvis局部坐标系
+    pelvis_pos = smplx_joints[0]  # (3,)
+    wholebody_joints = wholebody_joints - pelvis_pos
+    
+    # 第二步：提取右手关节（索引 40-54）
+    right_hand_joints = wholebody_joints[40:55]  # (15, 3)
+    
+    # 第三步：转换为right_wrist局部坐标系
+    right_wrist_local = wholebody_joints[21]  # right_wrist在pelvis局部坐标系中的位置
+    right_hand_local_joints = right_hand_joints - right_wrist_local
+    
+    return right_hand_local_joints
 
 
 # ============================================================================
@@ -746,7 +909,8 @@ def process_dual_view_data_with_bbox(
     vis_output_dir=None,
     checkpoint_path=None,
     save_interval=1000,
-    batch_size=8
+    batch_size=8,
+    detector_config=None
 ):
     """
     处理双视角数据，生成训练用的PKL格式（包含bbox）
@@ -765,6 +929,7 @@ def process_dual_view_data_with_bbox(
         checkpoint_path: checkpoint文件路径（用于断点续传）
         save_interval: 自动保存间隔（帧数）
         batch_size: bbox检测批量大小（GPU加速）
+        detector_config: mmdet config 对象（用于 mmdet 2.x 兼容性）
     
     Returns:
         data_list: list of dict
@@ -828,7 +993,7 @@ def process_dual_view_data_with_bbox(
         batch_end = min(batch_start + batch_size, len(third_img_paths))
         batch_paths = third_img_paths[batch_start:batch_end]
         
-        batch_bboxes = detect_person_bbox_batch(detector, batch_paths, conf_thr=conf_thr, device=device)
+        batch_bboxes = detect_person_bbox_batch(detector, batch_paths, conf_thr=conf_thr, device=device, detector_config=detector_config)
         all_bboxes.extend(batch_bboxes)
     
     print(f"✅ Batch detection complete: {len(all_bboxes)} frames processed")
@@ -886,7 +1051,14 @@ def process_dual_view_data_with_bbox(
             
             # 提取关节
             mo2cap2_joints = extract_mo2cap2_joints(joints_3d)
-            wholebody_joints = extract_wholebody_joints(joints_3d)
+            
+            # ⭐ 新方案：拆分为 body + left hand local + right hand local
+            smplx_body_joints = extract_body_joints(joints_3d)                      # (25, 3) 身体，以pelvis为原点
+            left_hand_local_joints = extract_left_hand_local_joints(joints_3d)     # (15, 3) 左手，以left_wrist为原点
+            right_hand_local_joints = extract_right_hand_local_joints(joints_3d)   # (15, 3) 右手，以right_wrist为原点
+            
+            # 保留旧的wholebody（用于兼容性或对比）
+            wholebody_joints = extract_wholebody_joints(joints_3d)                 # (55, 3) 全身，以pelvis为原点（已弃用）
             
         except Exception as e:
             print(f"\n❌ Error in SMPLX forward for {pair['3rd_path']}: {e}")
@@ -966,8 +1138,16 @@ def process_dual_view_data_with_bbox(
             'bbox_quality': float(bbox_quality),            # bbox质量分数
             'depth_path': None,
             'seg_path': None,
-            'mo2cap2_local_joints': mo2cap2_joints.astype(np.float32),
-            'wholebody_local_joints': wholebody_joints.astype(np.float32),  # SMPLX wholebody (55关节，原始结果)
+            'mo2cap2_local_joints': mo2cap2_joints.astype(np.float32),  # (15, 3) Mo2Cap2子集，以pelvis为原点
+            
+            # ⭐ 新方案：拆分的关节表示
+            'smplx_body_joints': smplx_body_joints.astype(np.float32),                      # (25, 3) 身体关节，以pelvis为原点
+            'left_hand_local_joints': left_hand_local_joints.astype(np.float32),           # (15, 3) 左手关节，以left_wrist为原点
+            'right_hand_local_joints': right_hand_local_joints.astype(np.float32),         # (15, 3) 右手关节，以right_wrist为原点
+            
+            # 保留旧的wholebody（用于兼容性）
+            'wholebody_local_joints': wholebody_joints.astype(np.float32),  # (55, 3) 全身，以pelvis为原点（已弃用）
+            
             'smplx_params': smplx_params,
         }
         
@@ -1112,7 +1292,7 @@ def main():
     print("📦 初始化MMDetection检测器")
     print("=" * 80)
     
-    detector = init_mmdet_detector(args.det_config, args.det_checkpoint, device)
+    detector, detector_config = init_mmdet_detector(args.det_config, args.det_checkpoint, device)
     print("✅ Detector initialized")
     
     # 步骤5: 处理数据（含bbox检测）
@@ -1129,7 +1309,8 @@ def main():
         vis_output_dir=args.vis_output_dir if args.visualize else None,
         checkpoint_path=args.checkpoint_path if args.resume else None,
         save_interval=args.save_interval,
-        batch_size=args.batch_size
+        batch_size=args.batch_size,
+        detector_config=detector_config
     )
     
     # 步骤6: 保存PKL
@@ -1172,7 +1353,10 @@ def main():
         print(f"   Bbox (raw): {sample['bbox_3rd_raw']}")
         print(f"   Bbox quality: {sample['bbox_quality']:.3f}")
         print(f"   Mo2Cap2 joints shape: {sample['mo2cap2_local_joints'].shape}")
-        print(f"   Renderpeople joints shape: {sample['renderpeople_local_joints'].shape}")
+        print(f"   SMPLX body joints shape: {sample['smplx_body_joints'].shape}")
+        print(f"   Left hand local joints shape: {sample['left_hand_local_joints'].shape}")
+        print(f"   Right hand local joints shape: {sample['right_hand_local_joints'].shape}")
+        print(f"   Wholebody joints shape (deprecated): {sample['wholebody_local_joints'].shape}")
         print(f"   SMPLX params: {list(sample['smplx_params'].keys())}")
     
     print("\n" + "=" * 80)

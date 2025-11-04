@@ -174,11 +174,19 @@ class BedlamDualViewDataset(Dataset):
         # 根据joint_type选择关节格式
         joint_type = self.ann_info.get('joint_type', 'mo2cap2')
         
-        # ⭐ ALWAYS include mo2cap2_local_joints AND wholebody_local_joints for 3D joint loss
+        # ALWAYS include mo2cap2_local_joints for 3D joint loss (baseline对比)
         if 'mo2cap2_local_joints' in data:
             result['mo2cap2_local_joints'] = data['mo2cap2_local_joints']
-        if 'wholebody_local_joints' in data:
-            result['wholebody_local_joints'] = data['wholebody_local_joints']
+        
+        # ⭐ 新增：拆分的关节GT（用于更精准的hand pose优化）
+        if 'smplx_body_joints' in data:
+            result['smplx_body_joints'] = data['smplx_body_joints']  # (25, 3) 以pelvis为原点
+        
+        if 'left_hand_local_joints' in data:
+            result['left_hand_local_joints'] = data['left_hand_local_joints']  # (15, 3) 以left_wrist为原点
+        
+        if 'right_hand_local_joints' in data:
+            result['right_hand_local_joints'] = data['right_hand_local_joints']  # (15, 3) 以right_wrist为原点
         
         if joint_type == 'mo2cap2':
             # 使用15个身体关节
@@ -236,116 +244,10 @@ class BedlamDualViewDataset(Dataset):
             outputs: 模型预测结果列表
             res_folder: 结果保存文件夹
             metric: 评估指标 ('mpjpe', 'pa-mpjpe', 'ba-mpjpe', 'smplx-param-error')
-            **kwargs: 可选参数，包括：
-                - save_predictions (bool): 是否保存预测结果
-                - save_predictions_dir (str): 保存目录
-                - save_num_samples (int): 保存样本数量
         
         Returns:
-            eval_results: dict，包含各项评估指标和损失信息
+            eval_results: dict，包含各项评估指标
         """
-        # ⭐⭐⭐ 新增：保存预测结果用于可视化 ⭐⭐⭐
-        save_predictions = kwargs.get('save_predictions', False)
-        if save_predictions:
-            # os, pickle, numpy already imported at top of file
-            
-            save_dir = kwargs.get('save_predictions_dir', './visualizations/val_predictions')
-            num_samples = kwargs.get('save_num_samples', 10)
-            
-            os.makedirs(save_dir, exist_ok=True)
-            
-            # 随机选择样本索引
-            total_samples = sum(output.get('batch_size', 1) for output in outputs)
-            if total_samples > num_samples:
-                np.random.seed(42)  # 固定随机种子以便复现
-                selected_indices = set(np.random.choice(total_samples, num_samples, replace=False))
-            else:
-                selected_indices = set(range(total_samples))
-            
-            saved_samples = []
-            sample_idx = 0
-            
-            for output in outputs:
-                batch_size = output.get('batch_size', 1)
-                
-                for i in range(batch_size):
-                    if sample_idx in selected_indices:
-                        sample_data = {
-                            'sample_idx': sample_idx,
-                        }
-                        
-                        # 提取图片路径
-                        if 'pov_image_paths' in output and i < len(output['pov_image_paths']):
-                            sample_data['pov_image_file'] = output['pov_image_paths'][i]
-                        if 'third_image_paths' in output and i < len(output['third_image_paths']):
-                            sample_data['third_image_file'] = output['third_image_paths'][i]
-                        
-                        # 提取GT SMPLX参数
-                        if 'smplx_params_gt' in output:
-                            gt_params = {}
-                            for key, value in output['smplx_params_gt'].items():
-                                if hasattr(value, 'shape') and value.ndim > 1:
-                                    gt_params[key] = value[i] if i < value.shape[0] else value
-                                else:
-                                    gt_params[key] = value
-                            sample_data['gt_smplx_params'] = gt_params
-                        
-                        # 提取预测SMPLX参数
-                        if 'smplx_params' in output:
-                            pred_params = {}
-                            for key, value in output['smplx_params'].items():
-                                if hasattr(value, 'shape'):
-                                    if value.ndim > 1 and i < value.shape[0]:
-                                        pred_params[key] = value[i].cpu().numpy() if hasattr(value, 'cpu') else value[i]
-                                    else:
-                                        pred_params[key] = value.cpu().numpy() if hasattr(value, 'cpu') else value
-                                else:
-                                    pred_params[key] = value
-                            sample_data['pred_smplx_params'] = pred_params
-                        
-                        # 提取GT mo2cap2 joints
-                        if 'keypoints_3d_mo2cap2_gt' in output:
-                            joints = output['keypoints_3d_mo2cap2_gt']
-                            if joints.ndim == 3 and i < joints.shape[0]:
-                                sample_data['gt_joints_mo2cap2'] = joints[i]
-                            elif joints.ndim == 2:
-                                sample_data['gt_joints_mo2cap2'] = joints
-                        
-                        # 提取预测mo2cap2 joints
-                        if 'keypoints_3d_mo2cap2' in output:
-                            joints = output['keypoints_3d_mo2cap2']
-                            if joints.ndim == 3 and i < joints.shape[0]:
-                                sample_data['pred_joints_mo2cap2'] = joints[i]
-                            elif joints.ndim == 2:
-                                sample_data['pred_joints_mo2cap2'] = joints
-                        
-                        # 提取GT wholebody joints
-                        if 'keypoints_3d_wholebody_gt' in output:
-                            joints = output['keypoints_3d_wholebody_gt']
-                            if joints.ndim == 3 and i < joints.shape[0]:
-                                sample_data['gt_joints_wholebody'] = joints[i]
-                            elif joints.ndim == 2:
-                                sample_data['gt_joints_wholebody'] = joints
-                        
-                        # 提取预测wholebody joints
-                        if 'keypoints_3d_wholebody' in output:
-                            joints = output['keypoints_3d_wholebody']
-                            if joints.ndim == 3 and i < joints.shape[0]:
-                                sample_data['pred_joints_wholebody'] = joints[i]
-                            elif joints.ndim == 2:
-                                sample_data['pred_joints_wholebody'] = joints
-                        
-                        saved_samples.append(sample_data)
-                    
-                    sample_idx += 1
-            
-            # 保存到pkl文件
-            save_file = os.path.join(save_dir, 'val_predictions.pkl')
-            with open(save_file, 'wb') as f:
-                pickle.dump(saved_samples, f)
-            
-            print(f"\n⭐⭐⭐ Saved {len(saved_samples)} prediction samples to: {save_file} ⭐⭐⭐\n")
-        
         if not isinstance(metric, list):
             metric = [metric]
         
@@ -354,160 +256,53 @@ class BedlamDualViewDataset(Dataset):
             if m not in allowed_metrics:
                 raise ValueError(f'Unsupported metric: {m}. Allowed: {allowed_metrics}')
         
-        # 收集预测和GT - 分别收集mo2cap2和wholebody
-        pred_joints_mo2cap2 = []
-        gt_joints_mo2cap2 = []
-        pred_joints_wholebody = []
-        gt_joints_wholebody = []
-        pred_smplx_params = []
-        gt_smplx_params = []
+        # 收集预测和GT
+        pred_joints = []
+        gt_joints = []
         
         for output in outputs:
-            # ⭐ Mo2Cap2 joints (15 joints)
-            if 'keypoints_3d_mo2cap2' in output:
-                pred_batch = output['keypoints_3d_mo2cap2']
-                if pred_batch.ndim == 3:  # (B, 15, 3)
+            # Each output is a dict with batch results
+            if 'keypoints_3d' in output:
+                # output['keypoints_3d'] is (B, J, 3) numpy array
+                pred_batch = output['keypoints_3d']
+                if pred_batch.ndim == 3:  # (B, J, 3)
                     for i in range(pred_batch.shape[0]):
-                        pred_joints_mo2cap2.append(pred_batch[i])
-                elif pred_batch.ndim == 2:  # (15, 3)
-                    pred_joints_mo2cap2.append(pred_batch)
+                        pred_joints.append(pred_batch[i])  # (J, 3)
+                elif pred_batch.ndim == 2:  # (J, 3) - single sample
+                    pred_joints.append(pred_batch)
                     
-            if 'keypoints_3d_mo2cap2_gt' in output:
-                gt_batch = output['keypoints_3d_mo2cap2_gt']
-                if gt_batch.ndim == 3:  # (B, 15, 3)
+            if 'keypoints_3d_gt' in output:
+                # output['keypoints_3d_gt'] is (B, J, 3) numpy array
+                gt_batch = output['keypoints_3d_gt']
+                if gt_batch.ndim == 3:  # (B, J, 3)
                     for i in range(gt_batch.shape[0]):
-                        gt_joints_mo2cap2.append(gt_batch[i])
-                elif gt_batch.ndim == 2:  # (15, 3)
-                    gt_joints_mo2cap2.append(gt_batch)
-            
-            # ⭐ Wholebody joints (55 joints)
-            if 'keypoints_3d_wholebody' in output:
-                pred_batch = output['keypoints_3d_wholebody']
-                if pred_batch.ndim == 3:  # (B, 55, 3)
-                    for i in range(pred_batch.shape[0]):
-                        pred_joints_wholebody.append(pred_batch[i])
-                elif pred_batch.ndim == 2:  # (55, 3)
-                    pred_joints_wholebody.append(pred_batch)
-            
-            if 'keypoints_3d_wholebody_gt' in output:
-                gt_batch = output['keypoints_3d_wholebody_gt']
-                if gt_batch.ndim == 3:  # (B, 55, 3)
-                    for i in range(gt_batch.shape[0]):
-                        gt_joints_wholebody.append(gt_batch[i])
-                elif gt_batch.ndim == 2:  # (55, 3)
-                    gt_joints_wholebody.append(gt_batch)
-            
-            # Collect SMPLX parameters if available
-            if 'smplx_params' in output:
-                smplx_batch = output['smplx_params']
-                if isinstance(smplx_batch, dict):
-                    # smplx_batch is a dict of lists/tensors
-                    pred_smplx_params.append(smplx_batch)
-            
-            if 'smplx_params_gt' in output:
-                smplx_gt_batch = output['smplx_params_gt']
-                if isinstance(smplx_gt_batch, dict):
-                    gt_smplx_params.append(smplx_gt_batch)
+                        gt_joints.append(gt_batch[i])  # (J, 3)
+                elif gt_batch.ndim == 2:  # (J, 3) - single sample
+                    gt_joints.append(gt_batch)
+        
+        if len(pred_joints) == 0 or len(gt_joints) == 0:
+            print(f"⚠️  Warning: No predictions or ground truth found (pred: {len(pred_joints)}, gt: {len(gt_joints)})")
+            return {}
+        
+        pred_joints = np.array(pred_joints)  # (N, J, 3)
+        gt_joints = np.array(gt_joints)      # (N, J, 3)
+        
+        print(f"✅ Evaluation: {len(pred_joints)} samples, pred_shape={pred_joints.shape}, gt_shape={gt_joints.shape}")
         
         # 计算评估指标
         eval_results = {}
         
-        # ⭐ 1. Mo2Cap2 MPJPE (15 joints) - 始终计算
-        if len(pred_joints_mo2cap2) > 0 and len(gt_joints_mo2cap2) > 0:
-            pred_joints_mo2cap2 = np.array(pred_joints_mo2cap2)  # (N, 15, 3)
-            gt_joints_mo2cap2 = np.array(gt_joints_mo2cap2)      # (N, 15, 3)
-            
-            print(f"✅ Mo2Cap2 Evaluation: {len(pred_joints_mo2cap2)} samples, shape={pred_joints_mo2cap2.shape}")
-            
-            # MPJPE (without alignment)
-            if 'mpjpe' in metric or True:  # 始终计算用于记录
-                mpjpe_mo2cap2 = keypoint_mpjpe(pred_joints_mo2cap2, gt_joints_mo2cap2, mask=None, alignment='none')
-                if isinstance(mpjpe_mo2cap2, tuple):
-                    mpjpe_mo2cap2 = mpjpe_mo2cap2[0]
-                eval_results['mpjpe_mo2cap2'] = float(mpjpe_mo2cap2)
-                print(f"  📊 MPJPE (Mo2Cap2-15关节): {eval_results['mpjpe_mo2cap2']:.4f} mm")
-            
-            # PA-MPJPE (Procrustes aligned)
-            if 'pa-mpjpe' in metric or True:  # 始终计算用于记录
-                pa_mpjpe_mo2cap2 = keypoint_mpjpe(pred_joints_mo2cap2, gt_joints_mo2cap2, mask=None, alignment='procrustes')
-                if isinstance(pa_mpjpe_mo2cap2, tuple):
-                    pa_mpjpe_mo2cap2 = pa_mpjpe_mo2cap2[0]
-                eval_results['pa_mpjpe_mo2cap2'] = float(pa_mpjpe_mo2cap2)
-                print(f"  📊 PA-MPJPE (Mo2Cap2-15关节, Procrustes对齐): {eval_results['pa_mpjpe_mo2cap2']:.4f} mm")
+        if 'mpjpe' in metric:
+            mpjpe = keypoint_mpjpe(pred_joints, gt_joints, mask=None)
+            eval_results['MPJPE'] = mpjpe
         
-        # ⭐ 2. Wholebody MPJPE (55 joints) - 始终计算
-        if len(pred_joints_wholebody) > 0 and len(gt_joints_wholebody) > 0:
-            pred_joints_wholebody = np.array(pred_joints_wholebody)  # (N, 55, 3)
-            gt_joints_wholebody = np.array(gt_joints_wholebody)      # (N, 55, 3)
-            
-            print(f"✅ Wholebody Evaluation: {len(pred_joints_wholebody)} samples, shape={pred_joints_wholebody.shape}")
-            
-            # MPJPE (without alignment)
-            if 'mpjpe' in metric or True:  # 始终计算用于记录
-                mpjpe_wholebody = keypoint_mpjpe(pred_joints_wholebody, gt_joints_wholebody, mask=None, alignment='none')
-                if isinstance(mpjpe_wholebody, tuple):
-                    mpjpe_wholebody = mpjpe_wholebody[0]
-                eval_results['mpjpe_wholebody'] = float(mpjpe_wholebody)
-                print(f"  📊 MPJPE (Wholebody-55关节): {eval_results['mpjpe_wholebody']:.4f} mm")
-            
-            # PA-MPJPE (Procrustes aligned)
-            if 'pa-mpjpe' in metric or True:  # 始终计算用于记录
-                pa_mpjpe_wholebody = keypoint_mpjpe(pred_joints_wholebody, gt_joints_wholebody, mask=None, alignment='procrustes')
-                if isinstance(pa_mpjpe_wholebody, tuple):
-                    pa_mpjpe_wholebody = pa_mpjpe_wholebody[0]
-                eval_results['pa_mpjpe_wholebody'] = float(pa_mpjpe_wholebody)
-                print(f"  📊 PA-MPJPE (Wholebody-55关节, Procrustes对齐): {eval_results['pa_mpjpe_wholebody']:.4f} mm")
+        if 'pa-mpjpe' in metric:
+            pa_mpjpe = keypoint_mpjpe(pred_joints, gt_joints, mask=None, alignment='procrustes')
+            eval_results['PA-MPJPE'] = pa_mpjpe
         
-        # 兼容性：保留原始mpjpe和pa-mpjpe键（使用mo2cap2作为默认）
-        if 'mpjpe_mo2cap2' in eval_results:
-            eval_results['mpjpe'] = eval_results['mpjpe_mo2cap2']
-        if 'pa_mpjpe_mo2cap2' in eval_results:
-            eval_results['pa-mpjpe'] = eval_results['pa_mpjpe_mo2cap2']
-        
-        # SMPLX参数误差评估
-        if 'smplx-param-error' in metric and len(pred_smplx_params) > 0 and len(gt_smplx_params) > 0:
-            # 计算SMPLX参数误差 (body_pose, shape, hand_pose等)
-            print(f"  📊 SMPLX参数误差计算:")
-            
-            try:
-                # 合并所有batch的参数
-                all_pred_params = {}
-                all_gt_params = {}
-                
-                for param_dict in pred_smplx_params:
-                    for key, val in param_dict.items():
-                        if key not in all_pred_params:
-                            all_pred_params[key] = []
-                        if isinstance(val, np.ndarray):
-                            all_pred_params[key].append(val)
-                        else:
-                            all_pred_params[key].append(np.array(val))
-                
-                for param_dict in gt_smplx_params:
-                    for key, val in param_dict.items():
-                        if key not in all_gt_params:
-                            all_gt_params[key] = []
-                        if isinstance(val, np.ndarray):
-                            all_gt_params[key].append(val)
-                        else:
-                            all_gt_params[key].append(np.array(val))
-                
-                # 计算各参数的MSE误差
-                for param_name in ['body_pose', 'global_orient', 'betas', 'left_hand_pose', 'right_hand_pose']:
-                    if param_name in all_pred_params and param_name in all_gt_params:
-                        pred_params = np.concatenate(all_pred_params[param_name])  # (N*B, dims)
-                        gt_params = np.concatenate(all_gt_params[param_name])      # (N*B, dims)
-                        
-                        # 计算MSE
-                        mse = np.mean((pred_params - gt_params) ** 2)
-                        mae = np.mean(np.abs(pred_params - gt_params))
-                        
-                        eval_results[f'mse_{param_name}'] = float(mse)
-                        eval_results[f'mae_{param_name}'] = float(mae)
-                        
-                        print(f"    - {param_name}: MSE={mse:.6f}, MAE={mae:.6f}")
-            
-            except Exception as e:
-                print(f"  ⚠️  Warning: Failed to compute SMPLX parameter errors: {e}")
+        # TODO: 添加SMPLX参数误差评估
+        if 'smplx-param-error' in metric:
+            # 计算body_pose, betas等参数的误差
+            pass
         
         return eval_results

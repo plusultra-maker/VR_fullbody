@@ -46,7 +46,7 @@ lr_config = dict(
     warmup_ratio=0.001,
     step=[30, 50])         # Decay at epoch 30 and 50
 
-total_epochs = 40
+total_epochs = 20
 
 # ⭐⭐⭐ Checkpoint Configuration ⭐⭐⭐
 # 策略：
@@ -77,7 +77,7 @@ evaluation = dict(
     # ⭐⭐⭐ 新增：保存预测结果用于可视化 ⭐⭐⭐
     save_predictions=False,  # 设置为True时保存预测结果
     save_predictions_dir='./visualizations/val_predictions',  # 保存目录
-    save_num_samples=15,  # 随机保存多少个样本
+    save_num_samples=10,  # 随机保存多少个样本
 )
 
 
@@ -224,12 +224,16 @@ model = dict(
         loss_weight_root_pose=0.0,      # Root orientation (global_orient: 3 dims)
         loss_weight_body_pose=1.0,      # Body joint rotations (body_pose: 63 dims)
         loss_weight_shape=0.1,          # Shape parameters (betas: 10 dims)
-        loss_weight_left_hand=0.0,      # Left hand pose (left_hand_pose: 45 dims)
-        loss_weight_right_hand=0.0,     # Right hand pose (right_hand_pose: 45 dims)
+        loss_weight_left_hand=1.0,      # Left hand pose (left_hand_pose: 45 dims)
+        loss_weight_right_hand=1.0,     # Right hand pose (right_hand_pose: 45 dims)
         
         # 3D joint loss权重
-        loss_weight_joint_mo2cap2=1.0,     # Mo2Cap2 15-joint MPJPE loss
-        loss_weight_joint_wholebody=0.0,   # Wholebody 55-joint MPJPE loss
+        # ⭐ 3D Joint Loss Weights（新方案：拆分为body+hand）
+        loss_weight_joint_mo2cap2=0.0,     # Mo2Cap2 15关节（用于baseline对比，不参与训练）
+        loss_weight_joint_body=3.0,        # ⭐ Body 25关节 MPJPE loss
+        loss_weight_joint_left_hand=3.0,   # ⭐ 左手15关节 local MPJPE loss
+        loss_weight_joint_right_hand=3.0,  # ⭐ 右手15关节 local MPJPE loss
+        loss_weight_joint_wholebody=0.0,   # 已弃用（保留兼容性）
     ),
     
     train_cfg=dict(),
@@ -261,7 +265,8 @@ train_pipeline = [
     dict(
         type='CollectDual',  # 收集数据
         keys=['pov_img', 'third_img', 'smplx_params'],
-        meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 'wholebody_local_joints']),
+        meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 
+                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
 ]
 
 val_pipeline = [
@@ -284,7 +289,8 @@ val_pipeline = [
     dict(
         type='CollectDual',
         keys=['pov_img', 'third_img', 'smplx_params'],
-        meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 'wholebody_local_joints']),
+        meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 
+                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
 ]
 
 test_pipeline = val_pipeline
@@ -303,9 +309,9 @@ data = dict(
     
     train=dict(
         type='BedlamDualViewDataset',  # Our custom dual-view dataset
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/train.pkl',
-        pov_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_pov',
-        third_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_3rd',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/train.pkl',
+        pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
+        third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
         pipeline=train_pipeline,
         test_mode=False,
@@ -313,9 +319,9 @@ data = dict(
     
     val=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/val.pkl',
-        pov_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_pov',
-        third_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_3rd',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
+        third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
         pipeline=val_pipeline,
         test_mode=True,
@@ -323,9 +329,9 @@ data = dict(
     
     test=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/train.pkl',
-        pov_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_pov',
-        third_img_prefix='/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_3rd',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
+        third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
         pipeline=test_pipeline,
         test_mode=True,

@@ -109,8 +109,15 @@ class BodyRotationNetV2(BaseModule):
                  loss_weight_shape=0.1,
                  loss_weight_left_hand=1.0,
                  loss_weight_right_hand=1.0,
-                 loss_weight_joint_mo2cap2=1.0,
-                 loss_weight_joint_wholebody=1.0,
+                 
+                 # ⭐ 新3D joint loss权重（拆分版本）
+                 loss_weight_joint_body=1.0,        # Body joints (25) MPJPE loss
+                 loss_weight_joint_left_hand=1.0,   # Left hand local joints (15) MPJPE loss
+                 loss_weight_joint_right_hand=1.0,  # Right hand local joints (15) MPJPE loss
+                 loss_weight_joint_mo2cap2=1.0,     # Mo2cap2 (15) - 保留用于baseline对比
+                 
+                 # 已弃用的loss权重（保留用于兼容性）
+                 loss_weight_joint_wholebody=0.0,   # Wholebody (55) - 已弃用,
                  
                  init_cfg=None):
         super().__init__(init_cfg=init_cfg)
@@ -129,8 +136,12 @@ class BodyRotationNetV2(BaseModule):
         self.loss_weight_shape = loss_weight_shape
         self.loss_weight_left_hand = loss_weight_left_hand
         self.loss_weight_right_hand = loss_weight_right_hand
+        
+        # ⭐ 新3D joint loss权重（拆分版本）
+        self.loss_weight_joint_body = loss_weight_joint_body
+        self.loss_weight_joint_left_hand = loss_weight_joint_left_hand
+        self.loss_weight_joint_right_hand = loss_weight_joint_right_hand
         self.loss_weight_joint_mo2cap2 = loss_weight_joint_mo2cap2
-        self.loss_weight_joint_wholebody = loss_weight_joint_wholebody
         
         self.use_3d_joint_loss = use_3d_joint_loss
         
@@ -270,27 +281,36 @@ class BodyRotationNetV2(BaseModule):
     
     def get_loss(self, output, target, target_weight=None, 
                  target_joints_3d_mo2cap2=None, 
+                 target_joints_3d_body=None,
+                 target_joints_3d_left_hand=None,
+                 target_joints_3d_right_hand=None,
                  target_joints_3d_wholebody=None):
         """
         Calculate loss for SMPLX parameters and 3D joints.
         
-        ⭐⭐⭐ 修改：不再计算root_pose_loss，FK使用global_orient=0 ⭐⭐⭐
+        ⭐⭐⭐ 新版：使用三部分joint representation（body + left_hand + right_hand） ⭐⭐⭐
         
         Args:
-            output (dict): Predicted SMPLX parameters from forward() [root_pose removed!]
+            output (dict): Predicted SMPLX parameters from forward()
             target (dict): Ground truth SMPLX parameters
             target_weight (dict, optional): Per-parameter loss weights (deprecated, use config weights)
-            target_joints_3d_mo2cap2 (Tensor, optional): GT mo2cap2 joints (B, 15, 3)
-            target_joints_3d_wholebody (Tensor, optional): GT wholebody joints (B, 55, 3)
+            target_joints_3d_mo2cap2 (Tensor, optional): GT mo2cap2 joints (B, 15, 3) - baseline comparison
+            target_joints_3d_body (Tensor, optional): GT body joints (B, 25, 3) - pelvis-centered
+            target_joints_3d_left_hand (Tensor, optional): GT left hand joints (B, 15, 3) - wrist-local
+            target_joints_3d_right_hand (Tensor, optional): GT right hand joints (B, 15, 3) - wrist-local
+            target_joints_3d_wholebody (Tensor, optional): GT wholebody joints (B, 55, 3) - for compatibility
         
         Returns:
             dict: Dictionary of losses
-                - body_pose_loss: L1 loss for body pose
+                - body_pose_loss: L1 loss for body pose parameters
                 - shape_loss: L1 loss for shape
-                - left_hand_pose_loss: L1 loss for left hand
-                - right_hand_pose_loss: L1 loss for right hand
-                - mpjpe_loss_mo2cap2: MPJPE loss for mo2cap2 joints (if available)
-                - mpjpe_loss_wholebody: MPJPE loss for wholebody joints (if available)
+                - left_hand_pose_loss: L1 loss for left hand parameters
+                - right_hand_pose_loss: L1 loss for right hand parameters
+                - mpjpe_loss_body: MPJPE loss for body joints (25)
+                - mpjpe_loss_left_hand: MPJPE loss for left hand joints (15, wrist-local)
+                - mpjpe_loss_right_hand: MPJPE loss for right hand joints (15, wrist-local)
+                - mpjpe_loss_mo2cap2: MPJPE loss for mo2cap2 joints (15) - baseline
+                - mpjpe_loss_wholebody: MPJPE loss for wholebody joints (55) - deprecated
         """
         losses = {}
         
@@ -320,12 +340,12 @@ class BodyRotationNetV2(BaseModule):
             right_hand_loss = nn.functional.l1_loss(output['right_hand_pose'], target['right_hand_pose'])
             losses['right_hand_pose_loss'] = right_hand_loss * self.loss_weight_right_hand
         
-        # ============ 3D Joint Losses ============
+        # ============ 3D Joint Losses (New Three-Part Representation) ============
         # ⭐ 始终计算3D joint loss用于记录，无论权重是否为0
         if self.use_3d_joint_loss and self.smplx_fk is not None:
             try:
-                # ⭐⭐⭐ 关键修复：FK必须使用global_orient=0和transl=0 ⭐⭐⭐
-                # 这样才能与preprocessing中fix_3d_joints_global_orient.py生成的GT对齐！
+                # ⭐⭐⭐ 关键：FK必须使用global_orient=0和transl=0 ⭐⭐⭐
+                # 这样才能与preprocessing中的GT对齐！
                 batch_size = output['body_pose'].shape[0]
                 device = output['body_pose'].device
                 
@@ -344,7 +364,6 @@ class BodyRotationNetV2(BaseModule):
                 
                 # SMPLX FK: pred params → pred joints (B, 127, 3)
                 # ⭐ 使用global_orient=0，与preprocessing一致
-                # 注意：transl在forward()方法内部自动设为0，不需要传入
                 pred_joints_3d = self.smplx_fk(
                     body_pose=smplx_params_full['body_pose'],
                     global_orient=smplx_params_full['global_orient'],  # ⭐ 0!
@@ -354,7 +373,49 @@ class BodyRotationNetV2(BaseModule):
                     # transl 不需要传入，forward()内部会自动设为0
                 )
                 
-                # Loss 1: Mo2Cap2 MPJPE (15 joints)
+                # ⭐⭐⭐ NEW: Extract body and hand joints using three-part representation ⭐⭐⭐
+                from mmpose.utils.smplx_utils import (
+                    extract_body_joints,
+                    extract_left_hand_local_joints,
+                    extract_right_hand_local_joints
+                )
+                
+                # Extract predicted joints from SMPLX FK output (B, 127, 3)
+                pred_joints_body = extract_body_joints(pred_joints_3d)  # (B, 25, 3)
+                pred_joints_left_hand = extract_left_hand_local_joints(pred_joints_3d)  # (B, 15, 3)
+                pred_joints_right_hand = extract_right_hand_local_joints(pred_joints_3d)  # (B, 15, 3)
+                
+                # Loss 1: Body MPJPE (25 joints, pelvis-centered)
+                # ⭐ 始终计算，用于监控，权重为0时不参与反向传播
+                if target_joints_3d_body is not None:
+                    mpjpe_body, _ = compute_mpjpe(
+                        pred_joints_body,
+                        target_joints_3d_body,
+                        align_root=False  # Already pelvis-centered
+                    )
+                    losses['mpjpe_loss_body'] = mpjpe_body * self.loss_weight_joint_body
+                
+                # Loss 2: Left Hand MPJPE (15 joints, wrist-local)
+                # ⭐ 始终计算，用于监控，权重为0时不参与反向传播
+                if target_joints_3d_left_hand is not None:
+                    mpjpe_left_hand, _ = compute_mpjpe(
+                        pred_joints_left_hand,
+                        target_joints_3d_left_hand,
+                        align_root=False  # Already wrist-local
+                    )
+                    losses['mpjpe_loss_left_hand'] = mpjpe_left_hand * self.loss_weight_joint_left_hand
+                
+                # Loss 3: Right Hand MPJPE (15 joints, wrist-local)
+                # ⭐ 始终计算，用于监控，权重为0时不参与反向传播
+                if target_joints_3d_right_hand is not None:
+                    mpjpe_right_hand, _ = compute_mpjpe(
+                        pred_joints_right_hand,
+                        target_joints_3d_right_hand,
+                        align_root=False  # Already wrist-local
+                    )
+                    losses['mpjpe_loss_right_hand'] = mpjpe_right_hand * self.loss_weight_joint_right_hand
+                
+                # Loss 4: Mo2Cap2 MPJPE (15 joints) - Baseline comparison
                 # ⭐ 始终计算，用于监控，权重为0时不参与反向传播
                 if target_joints_3d_mo2cap2 is not None:
                     pred_joints_mo2cap2 = self.smplx_fk.extract_mo2cap2_joints(pred_joints_3d)
@@ -366,7 +427,7 @@ class BodyRotationNetV2(BaseModule):
                     # 权重为0时loss也会被记录，但不参与反向传播
                     losses['mpjpe_loss_mo2cap2'] = mpjpe_mo2cap2 * self.loss_weight_joint_mo2cap2
                 
-                # Loss 2: Wholebody MPJPE (55 joints)
+                # Loss 5: Wholebody MPJPE (55 joints) - For compatibility
                 # ⭐ 始终计算，用于监控，权重为0时不参与反向传播
                 if target_joints_3d_wholebody is not None:
                     pred_joints_wholebody = self.smplx_fk.extract_wholebody_joints(pred_joints_3d)
@@ -384,7 +445,11 @@ class BodyRotationNetV2(BaseModule):
         return losses
     
     def forward_train(self, fused_task_tokens, target, target_weight=None,
-                     target_joints_3d_mo2cap2=None, target_joints_3d_wholebody=None):
+                     target_joints_3d_mo2cap2=None,
+                     target_joints_3d_body=None,
+                     target_joints_3d_left_hand=None,
+                     target_joints_3d_right_hand=None,
+                     target_joints_3d_wholebody=None):
         """
         Forward pass for training with loss calculation.
         
@@ -392,8 +457,11 @@ class BodyRotationNetV2(BaseModule):
             fused_task_tokens (Tensor): Fused task tokens (B, N_total, feat_dim)
             target (dict): Ground truth SMPLX parameters
             target_weight (dict, optional): Deprecated
-            target_joints_3d_mo2cap2 (Tensor, optional): GT mo2cap2 joints
-            target_joints_3d_wholebody (Tensor, optional): GT wholebody joints
+            target_joints_3d_mo2cap2 (Tensor, optional): GT mo2cap2 joints (15, 3)
+            target_joints_3d_body (Tensor, optional): GT body joints (25, 3)
+            target_joints_3d_left_hand (Tensor, optional): GT left hand joints (15, 3)
+            target_joints_3d_right_hand (Tensor, optional): GT right hand joints (15, 3)
+            target_joints_3d_wholebody (Tensor, optional): GT wholebody joints (55, 3)
         
         Returns:
             tuple: (output, losses)
@@ -402,6 +470,9 @@ class BodyRotationNetV2(BaseModule):
         losses = self.get_loss(
             output, target, target_weight,
             target_joints_3d_mo2cap2=target_joints_3d_mo2cap2,
+            target_joints_3d_body=target_joints_3d_body,
+            target_joints_3d_left_hand=target_joints_3d_left_hand,
+            target_joints_3d_right_hand=target_joints_3d_right_hand,
             target_joints_3d_wholebody=target_joints_3d_wholebody
         )
         return output, losses
