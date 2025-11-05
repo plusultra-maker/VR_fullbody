@@ -90,6 +90,24 @@ body_chains = [
 
 WHOLEBODY_CHAINS = body_chains + left_hand_chains + right_hand_chains
 
+# === Hand Local Joints (15关节，wrist-local) 定义 ===
+HAND_LOCAL_JOINT_NAMES = [
+    'index1', 'index2', 'index3',
+    'middle1', 'middle2', 'middle3',
+    'pinky1', 'pinky2', 'pinky3',
+    'ring1', 'ring2', 'ring3',
+    'thumb1', 'thumb2', 'thumb3',
+]
+
+# 手部local chains（相对于wrist，索引0表示wrist在原点）
+HAND_LOCAL_CHAINS = [
+    [0, 1, 2],    # index
+    [3, 4, 5],    # middle
+    [6, 7, 8],    # pinky
+    [9, 10, 11],  # ring
+    [12, 13, 14], # thumb
+]
+
 
 def get_connections_from_chains(chains):
     """从链式定义生成连接对"""
@@ -145,6 +163,10 @@ def create_skeleton_trace(joints, connections, color, name, joint_names=None, ma
 
 def visualize_comparison(gt_joints, pred_joints, joint_type, title, output_file):
     """创建GT vs 预测的对比可视化"""
+    # ensure numpy arrays
+    gt_joints = np.asarray(gt_joints)
+    pred_joints = np.asarray(pred_joints)
+
     if joint_type == 'mo2cap2':
         connections = get_connections_from_chains(MO2CAP2_CHAINS)
         joint_names = MO2CAP2_JOINT_NAMES
@@ -153,6 +175,40 @@ def visualize_comparison(gt_joints, pred_joints, joint_type, title, output_file)
         connections = get_connections_from_chains(WHOLEBODY_CHAINS)
         joint_names = WHOLEBODY_JOINT_NAMES
         marker_size = 4
+    elif joint_type in ['left_hand_local', 'right_hand_local']:
+        # Many hand-local arrays contain only the 15 finger joints (wrist not included).
+        # For clearer visualization we add an explicit wrist joint at the origin (0,0,0)
+        # and draw chains from wrist -> each finger's first joint, then along the finger.
+
+        def _add_wrist(joints):
+            j = np.asarray(joints)
+            if j.ndim != 2 or j.shape[1] != 3:
+                return j
+            # If wrist already present (16 joints), assume index 0 is wrist
+            if j.shape[0] == 16:
+                return j
+            # If only 15 joints (finger joints), prepend wrist at origin
+            if j.shape[0] == 15:
+                wrist = np.zeros((1, 3), dtype=j.dtype)
+                return np.vstack([wrist, j])
+            # otherwise, return as-is (best-effort)
+            return j
+
+        gt_joints = _add_wrist(gt_joints)
+        pred_joints = _add_wrist(pred_joints)
+
+        # Define chains that include wrist (index 0) connecting to each finger's base joint
+        HAND_LOCAL_CHAINS_WITH_WRIST = [
+            [0, 1, 2, 3],    # index: wrist -> index1..3
+            [0, 4, 5, 6],    # middle
+            [0, 7, 8, 9],    # pinky
+            [0, 10, 11, 12], # ring
+            [0, 13, 14, 15], # thumb
+        ]
+
+        connections = get_connections_from_chains(HAND_LOCAL_CHAINS_WITH_WRIST)
+        joint_names = ['wrist'] + HAND_LOCAL_JOINT_NAMES
+        marker_size = 6
     else:
         raise ValueError(f"Unknown joint type: {joint_type}")
     
@@ -179,7 +235,13 @@ def visualize_comparison(gt_joints, pred_joints, joint_type, title, output_file)
     fig.add_trace(pred_marker, row=1, col=2)
     
     # 计算误差
-    error = np.sqrt(np.sum((pred_joints - gt_joints)**2, axis=-1))
+    # ensure shapes match for error computation (fallback: compute for min length)
+    try:
+        min_len = min(pred_joints.shape[0], gt_joints.shape[0])
+        error = np.sqrt(np.sum((pred_joints[:min_len] - gt_joints[:min_len])**2, axis=-1))
+    except Exception:
+        # if something unexpected, fall back to zeros
+        error = np.zeros((1,), dtype=float)
     mean_error = error.mean()
     max_error = error.max()
     
@@ -306,6 +368,8 @@ def main():
     # 统计误差
     mo2cap2_errors = []
     wholebody_errors = []
+    left_hand_errors = []
+    right_hand_errors = []
     
     for idx in range(num_samples):
         sample = samples[idx]
@@ -350,7 +414,35 @@ def main():
             wholebody_errors.append(mean_err)
             print(f"     Wholebody MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
         
-        # 4. 保存SMPLX参数
+        # 4. ⭐ 可视化Left Hand Local关节
+        if 'gt_joints_left_hand' in sample and 'pred_joints_left_hand' in sample:
+            gt_left_hand = sample['gt_joints_left_hand']
+            pred_left_hand = sample['pred_joints_left_hand']
+            
+            output_html = html_dir / f'sample_{sample_idx:04d}_left_hand.html'
+            mean_err, max_err = visualize_comparison(
+                gt_left_hand, pred_left_hand, 'left_hand_local',
+                f'Sample {sample_idx} - Left Hand Local (15 joints, wrist-centered)',
+                str(output_html)
+            )
+            left_hand_errors.append(mean_err)
+            print(f"     Left Hand Local MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
+        
+        # 5. ⭐ 可视化Right Hand Local关节
+        if 'gt_joints_right_hand' in sample and 'pred_joints_right_hand' in sample:
+            gt_right_hand = sample['gt_joints_right_hand']
+            pred_right_hand = sample['pred_joints_right_hand']
+            
+            output_html = html_dir / f'sample_{sample_idx:04d}_right_hand.html'
+            mean_err, max_err = visualize_comparison(
+                gt_right_hand, pred_right_hand, 'right_hand_local',
+                f'Sample {sample_idx} - Right Hand Local (15 joints, wrist-centered)',
+                str(output_html)
+            )
+            right_hand_errors.append(mean_err)
+            print(f"     Right Hand Local MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
+        
+        # 6. 保存SMPLX参数
         if 'pred_smplx_params' in sample:
             output_npz = smplx_dir / f'sample_{sample_idx:04d}_pred_smplx.npz'
             save_smplx_params(sample['pred_smplx_params'], str(output_npz))
@@ -377,6 +469,20 @@ def main():
         print(f"  Std:  {np.std(wholebody_errors):.4f} mm")
         print(f"  Min:  {np.min(wholebody_errors):.4f} mm")
         print(f"  Max:  {np.max(wholebody_errors):.4f} mm")
+    
+    if left_hand_errors:
+        print(f"\n⭐ Left Hand Local MPJPE:")
+        print(f"  Mean: {np.mean(left_hand_errors):.4f} mm")
+        print(f"  Std:  {np.std(left_hand_errors):.4f} mm")
+        print(f"  Min:  {np.min(left_hand_errors):.4f} mm")
+        print(f"  Max:  {np.max(left_hand_errors):.4f} mm")
+    
+    if right_hand_errors:
+        print(f"\n⭐ Right Hand Local MPJPE:")
+        print(f"  Mean: {np.mean(right_hand_errors):.4f} mm")
+        print(f"  Std:  {np.std(right_hand_errors):.4f} mm")
+        print(f"  Min:  {np.min(right_hand_errors):.4f} mm")
+        print(f"  Max:  {np.max(right_hand_errors):.4f} mm")
     
     print("\n" + "=" * 80)
     print(f"✅ Visualization complete!")

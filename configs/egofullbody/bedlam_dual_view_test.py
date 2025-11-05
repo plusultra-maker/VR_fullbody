@@ -77,7 +77,7 @@ evaluation = dict(
     # ⭐⭐⭐ 新增：保存预测结果用于可视化 ⭐⭐⭐
     save_predictions=False,  # 设置为True时保存预测结果
     save_predictions_dir='./visualizations/val_predictions',  # 保存目录
-    save_num_samples=10,  # 随机保存多少个样本
+    save_num_samples=18,  # 随机保存多少个样本
 )
 
 
@@ -266,7 +266,8 @@ train_pipeline = [
         type='CollectDual',  # 收集数据
         keys=['pov_img', 'third_img', 'smplx_params'],
         meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 
-                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
+                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints',
+                   'wholebody_local_joints']),  # ⭐ 添加wholebody用于兼容性和可视化
 ]
 
 val_pipeline = [
@@ -290,7 +291,8 @@ val_pipeline = [
         type='CollectDual',
         keys=['pov_img', 'third_img', 'smplx_params'],
         meta_keys=['pov_image_file', 'third_image_file', 'mo2cap2_local_joints', 
-                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
+                   'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints',
+                   'wholebody_local_joints']),  # ⭐ 添加wholebody用于兼容性和可视化
 ]
 
 test_pipeline = val_pipeline

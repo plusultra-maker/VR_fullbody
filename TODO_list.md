@@ -1,3 +1,28 @@
+## 11.5
+- [x] bug fixing
+  - 目前改的split hands joints 版本
+    - validation在tensorboard里根本没有新增的三个joint set的mpjpe记录 (smplx body joint, left hand local joint, right hand local joint)
+      - 我的需求是对validation set把所有这些joint set的mpjpe都记录在tensorboard里，就像是之前记录mo2cap2 joint mpjpe一样
+    - 在test的时候，因为test原来的代码是记录wholebody joint pos output, 现在我们的代码改成了3种joint set的output, 因此test代码也要改
+      - 我希望是他可以仍然像是之前一样输出一个wholebody的55joints pos output（就是直接从smplx FK得到的，不需要后面的split hand处理）， 然后单独输出两个hand local joint pos output（纯smplx body的就不需要输出了）
+      - 同时要修改visualization脚本，来分别visualize这mo2cap2 joint, wholebody joint, left hand local joint, right hand local joint
+- improvement
+  - get more data 
+  - positional embedding
+  - check grad_norm的意义
+  - data usage
+    - 目前smplx FK中我们使用的是male，我觉得我们需要在训练中增加一个性别参数的输出，从而让FK可以根据性别和body shape params来更准确的计算3D joint pos
+    - 恢复global ori的输出，目前的data preprocessing中我们把global ori都设置为0了，首先global ori的gt除了平面旋转的维度都是应该可以直接从data获取的。而global的平面旋转的gt也可以用data+csv存储的屏幕旋转初始化来确定。
+    - 怀疑我们需要想之前deepmimic一样去着重优化末端关节的准确性，尤其是脚步，因此我们对mpjpe loss应该特别的select 出一个joint set来进行更高权重的loss计算（主要是脚和wrist）
+  - hand
+    - 首先目前hand的问题
+      - 结果(20251104_015040)来看，hand的global ori很明显不对，而且内部结构很可能overfitting，但因为我们的数据的hand variation本来就不多,所以其实比较难分辨
+        - 理论上说，hand pose estimation从mano的角度来想应该先由body image来大致确定hand的位置和朝向，然后再由hand的crop image来确定更精细的hand pose
+        - 这就需要我们再去思考smplx params是如何表达hand的（包括PCA是不是有帮助）
+      - 考虑还是多去用grab的数据（ check rr）
+    - IKNet
+    - 首先可以先训一个hand的IKNet, 这个
+
 ## 11.4
 - 新的3种joint set的
 - check grad_norm的意义

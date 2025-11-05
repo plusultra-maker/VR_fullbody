@@ -188,6 +188,10 @@ class BedlamDualViewDataset(Dataset):
         if 'right_hand_local_joints' in data:
             result['right_hand_local_joints'] = data['right_hand_local_joints']  # (15, 3) 以right_wrist为原点
         
+        # ⭐ Wholebody joints (55) - for compatibility and visualization
+        if 'wholebody_local_joints' in data:
+            result['wholebody_local_joints'] = data['wholebody_local_joints']  # (55, 3) 以pelvis为原点
+        
         if joint_type == 'mo2cap2':
             # 使用15个身体关节
             result['keypoints_3d'] = data['mo2cap2_local_joints']
@@ -238,7 +242,7 @@ class BedlamDualViewDataset(Dataset):
     
     def evaluate(self, outputs, res_folder, metric='mpjpe', **kwargs):
         """
-        评估模型输出
+        评估模型输出（支持多种joint类型）
         
         Args:
             outputs: 模型预测结果列表
@@ -247,6 +251,11 @@ class BedlamDualViewDataset(Dataset):
         
         Returns:
             eval_results: dict，包含各项评估指标
+                - MPJPE_mo2cap2: Mo2cap2 15关节MPJPE (baseline)
+                - MPJPE_body: Body 25关节MPJPE ⭐ NEW
+                - MPJPE_left_hand: 左手15关节MPJPE (wrist-local) ⭐ NEW
+                - MPJPE_right_hand: 右手15关节MPJPE (wrist-local) ⭐ NEW
+                - MPJPE_wholebody: Wholebody 55关节MPJPE (deprecated)
         """
         if not isinstance(metric, list):
             metric = [metric]
@@ -256,53 +265,365 @@ class BedlamDualViewDataset(Dataset):
             if m not in allowed_metrics:
                 raise ValueError(f'Unsupported metric: {m}. Allowed: {allowed_metrics}')
         
-        # 收集预测和GT
-        pred_joints = []
-        gt_joints = []
+        # 收集所有类型的预测和GT joints
+        # Mo2cap2 (15 joints) - baseline
+        pred_joints_mo2cap2 = []
+        gt_joints_mo2cap2 = []
+        
+        # ⭐ NEW: Body (25 joints)
+        pred_joints_body = []
+        gt_joints_body = []
+        
+        # ⭐ NEW: Left hand (15 joints, wrist-local)
+        pred_joints_left_hand = []
+        gt_joints_left_hand = []
+        
+        # ⭐ NEW: Right hand (15 joints, wrist-local)
+        pred_joints_right_hand = []
+        gt_joints_right_hand = []
+        
+        # Wholebody (55 joints) - for compatibility
+        pred_joints_wholebody = []
+        gt_joints_wholebody = []
         
         for output in outputs:
-            # Each output is a dict with batch results
-            if 'keypoints_3d' in output:
-                # output['keypoints_3d'] is (B, J, 3) numpy array
-                pred_batch = output['keypoints_3d']
+            # Mo2cap2 joints (baseline comparison)
+            if 'keypoints_3d_mo2cap2' in output:
+                pred_batch = output['keypoints_3d_mo2cap2']
                 if pred_batch.ndim == 3:  # (B, J, 3)
                     for i in range(pred_batch.shape[0]):
-                        pred_joints.append(pred_batch[i])  # (J, 3)
-                elif pred_batch.ndim == 2:  # (J, 3) - single sample
-                    pred_joints.append(pred_batch)
+                        pred_joints_mo2cap2.append(pred_batch[i])
+                elif pred_batch.ndim == 2:
+                    pred_joints_mo2cap2.append(pred_batch)
                     
-            if 'keypoints_3d_gt' in output:
-                # output['keypoints_3d_gt'] is (B, J, 3) numpy array
-                gt_batch = output['keypoints_3d_gt']
-                if gt_batch.ndim == 3:  # (B, J, 3)
+            if 'keypoints_3d_mo2cap2_gt' in output:
+                gt_batch = output['keypoints_3d_mo2cap2_gt']
+                if gt_batch.ndim == 3:
                     for i in range(gt_batch.shape[0]):
-                        gt_joints.append(gt_batch[i])  # (J, 3)
-                elif gt_batch.ndim == 2:  # (J, 3) - single sample
-                    gt_joints.append(gt_batch)
-        
-        if len(pred_joints) == 0 or len(gt_joints) == 0:
-            print(f"⚠️  Warning: No predictions or ground truth found (pred: {len(pred_joints)}, gt: {len(gt_joints)})")
-            return {}
-        
-        pred_joints = np.array(pred_joints)  # (N, J, 3)
-        gt_joints = np.array(gt_joints)      # (N, J, 3)
-        
-        print(f"✅ Evaluation: {len(pred_joints)} samples, pred_shape={pred_joints.shape}, gt_shape={gt_joints.shape}")
+                        gt_joints_mo2cap2.append(gt_batch[i])
+                elif gt_batch.ndim == 2:
+                    gt_joints_mo2cap2.append(gt_batch)
+            
+            # ⭐ Body joints (25)
+            if 'keypoints_3d_body' in output:
+                pred_batch = output['keypoints_3d_body']
+                if pred_batch.ndim == 3:
+                    for i in range(pred_batch.shape[0]):
+                        pred_joints_body.append(pred_batch[i])
+                elif pred_batch.ndim == 2:
+                    pred_joints_body.append(pred_batch)
+                    
+            if 'keypoints_3d_body_gt' in output:
+                gt_batch = output['keypoints_3d_body_gt']
+                if gt_batch.ndim == 3:
+                    for i in range(gt_batch.shape[0]):
+                        gt_joints_body.append(gt_batch[i])
+                elif gt_batch.ndim == 2:
+                    gt_joints_body.append(gt_batch)
+            
+            # ⭐ Left hand joints (15, wrist-local)
+            if 'keypoints_3d_left_hand' in output:
+                pred_batch = output['keypoints_3d_left_hand']
+                if pred_batch.ndim == 3:
+                    for i in range(pred_batch.shape[0]):
+                        pred_joints_left_hand.append(pred_batch[i])
+                elif pred_batch.ndim == 2:
+                    pred_joints_left_hand.append(pred_batch)
+                    
+            if 'keypoints_3d_left_hand_gt' in output:
+                gt_batch = output['keypoints_3d_left_hand_gt']
+                if gt_batch.ndim == 3:
+                    for i in range(gt_batch.shape[0]):
+                        gt_joints_left_hand.append(gt_batch[i])
+                elif gt_batch.ndim == 2:
+                    gt_joints_left_hand.append(gt_batch)
+            
+            # ⭐ Right hand joints (15, wrist-local)
+            if 'keypoints_3d_right_hand' in output:
+                pred_batch = output['keypoints_3d_right_hand']
+                if pred_batch.ndim == 3:
+                    for i in range(pred_batch.shape[0]):
+                        pred_joints_right_hand.append(pred_batch[i])
+                elif pred_batch.ndim == 2:
+                    pred_joints_right_hand.append(pred_batch)
+                    
+            if 'keypoints_3d_right_hand_gt' in output:
+                gt_batch = output['keypoints_3d_right_hand_gt']
+                if gt_batch.ndim == 3:
+                    for i in range(gt_batch.shape[0]):
+                        gt_joints_right_hand.append(gt_batch[i])
+                elif gt_batch.ndim == 2:
+                    gt_joints_right_hand.append(gt_batch)
+            
+            # Wholebody joints (55) - for compatibility
+            if 'keypoints_3d_wholebody' in output:
+                pred_batch = output['keypoints_3d_wholebody']
+                if pred_batch.ndim == 3:
+                    for i in range(pred_batch.shape[0]):
+                        pred_joints_wholebody.append(pred_batch[i])
+                elif pred_batch.ndim == 2:
+                    pred_joints_wholebody.append(pred_batch)
+                    
+            if 'keypoints_3d_wholebody_gt' in output:
+                gt_batch = output['keypoints_3d_wholebody_gt']
+                if gt_batch.ndim == 3:
+                    for i in range(gt_batch.shape[0]):
+                        gt_joints_wholebody.append(gt_batch[i])
+                elif gt_batch.ndim == 2:
+                    gt_joints_wholebody.append(gt_batch)
         
         # 计算评估指标
         eval_results = {}
         
-        if 'mpjpe' in metric:
-            mpjpe = keypoint_mpjpe(pred_joints, gt_joints, mask=None)
-            eval_results['MPJPE'] = mpjpe
+        # Mo2cap2 MPJPE (baseline)
+        if len(pred_joints_mo2cap2) > 0 and len(gt_joints_mo2cap2) > 0:
+            pred_joints_mo2cap2 = np.array(pred_joints_mo2cap2)
+            gt_joints_mo2cap2 = np.array(gt_joints_mo2cap2)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_mo2cap2, gt_joints_mo2cap2, mask=None)
+                eval_results['MPJPE_mo2cap2'] = mpjpe
+                print(f"✅ Mo2cap2 MPJPE: {mpjpe:.4f} mm ({len(pred_joints_mo2cap2)} samples)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_mo2cap2, gt_joints_mo2cap2, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_mo2cap2'] = pa_mpjpe
         
-        if 'pa-mpjpe' in metric:
-            pa_mpjpe = keypoint_mpjpe(pred_joints, gt_joints, mask=None, alignment='procrustes')
-            eval_results['PA-MPJPE'] = pa_mpjpe
+        # ⭐ Body MPJPE (25 joints, pelvis-centered)
+        if len(pred_joints_body) > 0 and len(gt_joints_body) > 0:
+            pred_joints_body = np.array(pred_joints_body)
+            gt_joints_body = np.array(gt_joints_body)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_body, gt_joints_body, mask=None)
+                eval_results['MPJPE_body'] = mpjpe
+                print(f"✅ Body MPJPE: {mpjpe:.4f} mm ({len(pred_joints_body)} samples)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_body, gt_joints_body, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_body'] = pa_mpjpe
         
-        # TODO: 添加SMPLX参数误差评估
-        if 'smplx-param-error' in metric:
-            # 计算body_pose, betas等参数的误差
-            pass
+        # ⭐ Left Hand MPJPE (15 joints, wrist-local)
+        if len(pred_joints_left_hand) > 0 and len(gt_joints_left_hand) > 0:
+            pred_joints_left_hand = np.array(pred_joints_left_hand)
+            gt_joints_left_hand = np.array(gt_joints_left_hand)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_left_hand, gt_joints_left_hand, mask=None)
+                eval_results['MPJPE_left_hand'] = mpjpe
+                print(f"✅ Left Hand MPJPE: {mpjpe:.4f} mm ({len(pred_joints_left_hand)} samples)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_left_hand, gt_joints_left_hand, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_left_hand'] = pa_mpjpe
+        
+        # ⭐ Right Hand MPJPE (15 joints, wrist-local)
+        if len(pred_joints_right_hand) > 0 and len(gt_joints_right_hand) > 0:
+            pred_joints_right_hand = np.array(pred_joints_right_hand)
+            gt_joints_right_hand = np.array(gt_joints_right_hand)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_right_hand, gt_joints_right_hand, mask=None)
+                eval_results['MPJPE_right_hand'] = mpjpe
+                print(f"✅ Right Hand MPJPE: {mpjpe:.4f} mm ({len(pred_joints_right_hand)} samples)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_right_hand, gt_joints_right_hand, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_right_hand'] = pa_mpjpe
+        
+        # Wholebody MPJPE (55 joints) - for compatibility
+        if len(pred_joints_wholebody) > 0 and len(gt_joints_wholebody) > 0:
+            pred_joints_wholebody = np.array(pred_joints_wholebody)
+            gt_joints_wholebody = np.array(gt_joints_wholebody)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_wholebody, gt_joints_wholebody, mask=None)
+                eval_results['MPJPE_wholebody'] = mpjpe
+                print(f"✅ Wholebody MPJPE: {mpjpe:.4f} mm ({len(pred_joints_wholebody)} samples)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_wholebody, gt_joints_wholebody, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_wholebody'] = pa_mpjpe
+        
+        # Summary
+        if len(eval_results) == 0:
+            print(f"⚠️  Warning: No evaluation metrics computed")
+        else:
+            print(f"\n📊 Evaluation Summary:")
+            for key, value in eval_results.items():
+                print(f"   {key}: {value:.4f} mm")
+        
+        # ⭐⭐⭐ 保存预测结果用于可视化 ⭐⭐⭐
+        save_predictions = kwargs.get('save_predictions', False)
+        if save_predictions:
+            save_dir = kwargs.get('save_predictions_dir', './visualizations/val_predictions')
+            num_samples = kwargs.get('save_num_samples', 10)
+            
+            # 确保所有joint arrays都已经是numpy数组（即使是空的也要转换）
+            # 这样在_save_predictions_for_visualization中就可以安全地使用len()和索引
+            if not isinstance(pred_joints_mo2cap2, np.ndarray):
+                pred_joints_mo2cap2 = np.array(pred_joints_mo2cap2) if len(pred_joints_mo2cap2) > 0 else np.array([])
+            if not isinstance(gt_joints_mo2cap2, np.ndarray):
+                gt_joints_mo2cap2 = np.array(gt_joints_mo2cap2) if len(gt_joints_mo2cap2) > 0 else np.array([])
+            
+            if not isinstance(pred_joints_wholebody, np.ndarray):
+                pred_joints_wholebody = np.array(pred_joints_wholebody) if len(pred_joints_wholebody) > 0 else np.array([])
+            if not isinstance(gt_joints_wholebody, np.ndarray):
+                gt_joints_wholebody = np.array(gt_joints_wholebody) if len(gt_joints_wholebody) > 0 else np.array([])
+            
+            if not isinstance(pred_joints_left_hand, np.ndarray):
+                pred_joints_left_hand = np.array(pred_joints_left_hand) if len(pred_joints_left_hand) > 0 else np.array([])
+            if not isinstance(gt_joints_left_hand, np.ndarray):
+                gt_joints_left_hand = np.array(gt_joints_left_hand) if len(gt_joints_left_hand) > 0 else np.array([])
+            
+            if not isinstance(pred_joints_right_hand, np.ndarray):
+                pred_joints_right_hand = np.array(pred_joints_right_hand) if len(pred_joints_right_hand) > 0 else np.array([])
+            if not isinstance(gt_joints_right_hand, np.ndarray):
+                gt_joints_right_hand = np.array(gt_joints_right_hand) if len(gt_joints_right_hand) > 0 else np.array([])
+            
+            self._save_predictions_for_visualization(
+                outputs, save_dir, num_samples,
+                pred_joints_mo2cap2, gt_joints_mo2cap2,
+                pred_joints_wholebody, gt_joints_wholebody,
+                pred_joints_left_hand, gt_joints_left_hand,
+                pred_joints_right_hand, gt_joints_right_hand
+            )
         
         return eval_results
+    
+    def _save_predictions_for_visualization(self, outputs, save_dir, num_samples,
+                                           pred_mo2cap2, gt_mo2cap2,
+                                           pred_wholebody, gt_wholebody,
+                                           pred_left_hand, gt_left_hand,
+                                           pred_right_hand, gt_right_hand):
+        """
+        保存随机样本的预测结果用于可视化
+        
+        Args:
+            outputs: 模型输出列表
+            save_dir: 保存目录
+            num_samples: 随机保存的样本数量
+            pred_mo2cap2, gt_mo2cap2: Mo2cap2关节预测和GT (numpy arrays)
+            pred_wholebody, gt_wholebody: Wholebody关节预测和GT (numpy arrays)
+            pred_left_hand, gt_left_hand: 左手local关节预测和GT (numpy arrays)
+            pred_right_hand, gt_right_hand: 右手local关节预测和GT (numpy arrays)
+        """
+        import os
+        import pickle
+        import random
+        
+        os.makedirs(save_dir, exist_ok=True)
+        
+        # 确定总样本数（使用所有非空列表的最大长度）
+        total_samples = 0
+        for arr_list in [pred_mo2cap2, pred_wholebody, pred_left_hand, pred_right_hand]:
+            if isinstance(arr_list, np.ndarray) and arr_list.ndim > 0 and len(arr_list) > 0:
+                total_samples = max(total_samples, len(arr_list))
+        
+        if total_samples == 0:
+            print("⚠️  Warning: No samples to save for visualization")
+            return
+        
+        num_samples = min(num_samples, total_samples)
+        selected_indices = random.sample(range(total_samples), num_samples)
+        
+        print(f"\n💾 Saving {num_samples} random samples for visualization...")
+        
+        # 收集图片路径信息（从outputs中提取）
+        image_paths_list = []
+        sample_idx = 0
+        
+        for output in outputs:
+            batch_size = output.get('batch_size', 1)
+            
+            for i in range(batch_size):
+                paths = {}
+                if 'pov_image_paths' in output and i < len(output['pov_image_paths']):
+                    paths['pov_image_file'] = output['pov_image_paths'][i]
+                if 'third_image_paths' in output and i < len(output['third_image_paths']):
+                    paths['third_image_file'] = output['third_image_paths'][i]
+                image_paths_list.append(paths)
+                sample_idx += 1
+        
+        # 收集选中样本的数据
+        samples_to_save = []
+        
+        for idx in selected_indices:
+            sample_data = {'sample_idx': idx}
+            
+            # 图片路径
+            if idx < len(image_paths_list):
+                sample_data.update(image_paths_list[idx])
+            
+            # Mo2cap2 joints
+            if idx < len(pred_mo2cap2) and len(pred_mo2cap2) > 0:
+                sample_data['pred_joints_mo2cap2'] = pred_mo2cap2[idx]
+                sample_data['gt_joints_mo2cap2'] = gt_mo2cap2[idx]
+            
+            # Wholebody joints
+            if idx < len(pred_wholebody) and len(pred_wholebody) > 0:
+                sample_data['pred_joints_wholebody'] = pred_wholebody[idx]
+                sample_data['gt_joints_wholebody'] = gt_wholebody[idx]
+            
+            # ⭐ Left hand local joints
+            if idx < len(pred_left_hand) and len(pred_left_hand) > 0:
+                sample_data['pred_joints_left_hand'] = pred_left_hand[idx]
+                sample_data['gt_joints_left_hand'] = gt_left_hand[idx]
+            
+            # ⭐ Right hand local joints
+            if idx < len(pred_right_hand) and len(pred_right_hand) > 0:
+                sample_data['pred_joints_right_hand'] = pred_right_hand[idx]
+                sample_data['gt_joints_right_hand'] = gt_right_hand[idx]
+            
+            # SMPLX参数（从outputs中提取）
+            sample_counter = 0
+            found = False
+            
+            for output in outputs:
+                batch_size = output.get('batch_size', 1)
+                
+                for i in range(batch_size):
+                    if sample_counter == idx:
+                        # 预测的SMPLX参数
+                        if 'smplx_params' in output:
+                            sample_data['pred_smplx_params'] = {}
+                            for key in ['body_pose', 'shape', 'left_hand_pose', 'right_hand_pose']:
+                                if key in output['smplx_params']:
+                                    param = output['smplx_params'][key]
+                                    if hasattr(param, 'cpu'):
+                                        sample_data['pred_smplx_params'][key] = param[i].cpu().numpy()
+                                    elif isinstance(param, np.ndarray):
+                                        sample_data['pred_smplx_params'][key] = param[i]
+                                    else:
+                                        sample_data['pred_smplx_params'][key] = param[i]
+                        
+                        # GT SMPLX参数
+                        if 'smplx_params_gt' in output:
+                            sample_data['gt_smplx_params'] = {}
+                            for key in ['body_pose', 'global_orient', 'betas', 'left_hand_pose', 'right_hand_pose', 'transl']:
+                                if key in output['smplx_params_gt']:
+                                    param = output['smplx_params_gt'][key]
+                                    if hasattr(param, 'cpu'):
+                                        sample_data['gt_smplx_params'][key] = param[i].cpu().numpy()
+                                    elif isinstance(param, np.ndarray):
+                                        sample_data['gt_smplx_params'][key] = param[i]
+                                    else:
+                                        sample_data['gt_smplx_params'][key] = param[i]
+                        
+                        found = True
+                        break
+                    
+                    sample_counter += 1
+                
+                if found:
+                    break
+            
+            samples_to_save.append(sample_data)
+        
+        # 保存为PKL文件
+        save_path = os.path.join(save_dir, 'val_predictions.pkl')
+        with open(save_path, 'wb') as f:
+            pickle.dump(samples_to_save, f)
+        
+        print(f"✅ Saved {len(samples_to_save)} samples to: {save_path}")
+        print(f"   Run visualization: python tools/visualize_val_predictions.py --pkl {save_path}")

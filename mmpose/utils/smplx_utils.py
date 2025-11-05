@@ -284,6 +284,25 @@ class SMPLXForwardKinematics(nn.Module):
         # 使用预处理脚本中的索引
         mo2cap2_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 18]
         return joints_3d[:, mo2cap2_indices, :]
+    
+    def extract_wholebody_joints(self, joints_3d):
+        """
+        从SMPLX 127个关节中提取Wholebody 55个关节 (已弃用，仅保留用于兼容性)
+        
+        Wholebody = Body (25) + Left Hand (15) + Right Hand (15)
+        注意：这个方法已弃用，新代码应使用拆分版本：
+        - extract_body_joints() -> (B, 25, 3)
+        - extract_left_hand_local_joints() -> (B, 15, 3) wrist-local
+        - extract_right_hand_local_joints() -> (B, 15, 3) wrist-local
+        
+        Args:
+            joints_3d (Tensor): SMPLX joints (B, 127, 3)
+        
+        Returns:
+            wholebody_joints (Tensor): Wholebody joints (B, 55, 3)
+        """
+        # 取前55个关节：Body(0-24) + Left Hand(25-39) + Right Hand(40-54)
+        return joints_3d[:, :55, :]
 
 
 def compute_mpjpe(pred_joints, target_joints, align_root=False):
