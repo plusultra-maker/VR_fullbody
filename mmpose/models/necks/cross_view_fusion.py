@@ -36,6 +36,9 @@ class CrossViewFusion(BaseModule):
         mlp_ratio (float): Ratio of MLP hidden dim to embedding dim. Default: 4.0
         dropout (float): Dropout rate. Default: 0.1
         qkv_bias (bool): If True, add bias to qkv projection. Default: True
+        use_view_embedding (bool): If True, add learnable view/type embeddings to
+            distinguish ego, 3rd, and task tokens. Similar to BERT segment embeddings.
+            Default: True
         norm_cfg (dict): Config for normalization layer. Default: LayerNorm
         init_cfg (dict or list[dict], optional): Initialization config dict.
     
@@ -46,20 +49,38 @@ class CrossViewFusion(BaseModule):
             task_tokens: (B, N_task, D) - Task query tokens from 3rd view backbone
         
         Process:
-            1. Concatenate all tokens: [ego | third | task]
-            2. Pass through 3-layer Transformer Encoder
+            1. (Optional) Add view/type embeddings to each token group
+               - ego_tokens += ego_type_embed (broadcast)
+               - third_tokens += third_type_embed (broadcast)
+               - task_tokens += task_type_embed (broadcast)
+            2. Concatenate all tokens: [ego | third | task]
+            3. Pass through 3-layer Transformer Encoder
                - Self-attention allows all tokens to interact
                - Task tokens aggregate information from both views
-            3. Extract fused task tokens (last N_task positions)
+            4. Extract fused task tokens (last N_task positions)
         
         Output:
             fused_task_tokens: (B, N_task, D) - Task tokens with cross-view information
     
+    View Embeddings Explained:
+        When use_view_embedding=True, three learnable parameters are added:
+        - ego_type_embed: (1, 1, D) - Added to all POV image tokens
+        - third_type_embed: (1, 1, D) - Added to all 3rd view image tokens
+        - task_type_embed: (1, 1, D) - Added to all task query tokens
+        
+        These embeddings help the Transformer distinguish:
+        1. Which view each image token comes from (ego vs 3rd)
+        2. What role each token plays (image feature vs query)
+        3. Learn view-specific biases/offsets during training
+        
+        This is orthogonal to patch-level positional embeddings (from backbone),
+        which encode spatial position within each image.
+    
     Example:
         >>> # In detector forward
         >>> ego_feats = pov_backbone(pov_img)  # (B, 256, 768)
-        >>> third_feats, task_tokens = third_backbone(third_img)  # (B, 256, 768), (B, 6, 768)
-        >>> fused_tokens = fusion(ego_feats, third_feats, task_tokens)  # (B, 6, 768)
+        >>> third_feats, task_tokens = third_backbone(third_img)  # (B, 192, 768), (B, 4, 768)
+        >>> fused_tokens = fusion(ego_feats, third_feats, task_tokens)  # (B, 4, 768)
     """
     
     def __init__(self,
@@ -69,6 +90,7 @@ class CrossViewFusion(BaseModule):
                  mlp_ratio=4.0,
                  dropout=0.1,
                  qkv_bias=True,
+                 use_view_embedding=True,  # ⭐ 可学习的视角/类型embedding
                  norm_cfg=dict(type='LN', eps=1e-6),
                  init_cfg=None):
         super().__init__(init_cfg=init_cfg)
@@ -95,10 +117,13 @@ class CrossViewFusion(BaseModule):
             norm=nn.LayerNorm(embed_dim, eps=1e-6) if norm_cfg else None
         )
         
-        # Optional: learnable positional encoding for different token types
-        # This can help the model distinguish between ego, 3rd, and task tokens
-        self.use_type_embedding = False  # Can be enabled if needed
-        if self.use_type_embedding:
+        # ⭐ 可学习的view/type embedding：区分ego、3rd、task tokens
+        # 类似BERT的segment embedding，帮助模型理解token来源
+        # - ego_type_embed: 应用于POV视角的所有image tokens
+        # - third_type_embed: 应用于3rd视角的所有image tokens  
+        # - task_type_embed: 应用于task tokens（查询向量）
+        self.use_view_embedding = use_view_embedding
+        if self.use_view_embedding:
             self.ego_type_embed = nn.Parameter(torch.zeros(1, 1, embed_dim))
             self.third_type_embed = nn.Parameter(torch.zeros(1, 1, embed_dim))
             self.task_type_embed = nn.Parameter(torch.zeros(1, 1, embed_dim))
@@ -138,11 +163,16 @@ class CrossViewFusion(BaseModule):
         N_3rd = third_tokens.shape[1]
         N_task = task_tokens.shape[1]
         
-        # Optional: Add type embeddings to distinguish token sources
-        if self.use_type_embedding:
-            ego_tokens = ego_tokens + self.ego_type_embed
-            third_tokens = third_tokens + self.third_type_embed
-            task_tokens = task_tokens + self.task_type_embed
+        # ⭐ 添加可学习的view/type embeddings来区分token来源
+        # 通过广播机制，每个视角的所有tokens共享同一个type embedding
+        # 这为Transformer提供了显式的视角信息，有助于：
+        # 1. 区分ego vs 3rd视角的image tokens
+        # 2. 区分image tokens vs task tokens
+        # 3. 学习视角特定的bias/offset
+        if self.use_view_embedding:
+            ego_tokens = ego_tokens + self.ego_type_embed      # (B, N_ego, D) + (1, 1, D)
+            third_tokens = third_tokens + self.third_type_embed  # (B, N_3rd, D) + (1, 1, D)
+            task_tokens = task_tokens + self.task_type_embed    # (B, N_task, D) + (1, 1, D)
         
         # 1. Concatenate all tokens along sequence dimension
         # Order: [ego_tokens | third_tokens | task_tokens]

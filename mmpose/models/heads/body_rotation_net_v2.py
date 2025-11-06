@@ -115,6 +115,7 @@ class BodyRotationNetV2(BaseModule):
                  loss_weight_joint_left_hand=1.0,   # Left hand local joints (15) MPJPE loss
                  loss_weight_joint_right_hand=1.0,  # Right hand local joints (15) MPJPE loss
                  loss_weight_joint_mo2cap2=1.0,     # Mo2cap2 (15) - 保留用于baseline对比
+                 loss_weight_joint_end=3.0,         # ⭐ End effector joints (4) - 脚和手腕高权重
                  
                  # 已弃用的loss权重（保留用于兼容性）
                  loss_weight_joint_wholebody=0.0,   # Wholebody (55) - 已弃用,
@@ -131,7 +132,8 @@ class BodyRotationNetV2(BaseModule):
         self.num_left_hand_tokens = num_left_hand_tokens
         self.num_right_hand_tokens = num_right_hand_tokens
         
-        # Loss权重 [root_pose已移除]
+        # Loss权重 [⭐ 恢复global_orient loss权重]
+        self.loss_weight_global_orient = loss_weight_root_pose  # 复用root_pose参数名以保持兼容性
         self.loss_weight_body_pose = loss_weight_body_pose
         self.loss_weight_shape = loss_weight_shape
         self.loss_weight_left_hand = loss_weight_left_hand
@@ -142,10 +144,11 @@ class BodyRotationNetV2(BaseModule):
         self.loss_weight_joint_left_hand = loss_weight_joint_left_hand
         self.loss_weight_joint_right_hand = loss_weight_joint_right_hand
         self.loss_weight_joint_mo2cap2 = loss_weight_joint_mo2cap2
+        self.loss_weight_joint_end = loss_weight_joint_end  # ⭐ 末端关节（脚和手腕）
         
         self.use_3d_joint_loss = use_3d_joint_loss
         
-        # ============ Head 1: Shape Head ============
+                # ============ Head 1: Shape Head ============
         # Input: (B, num_shape_tokens, feat_dim) → flatten → (B, num_shape_tokens * feat_dim)
         # Output: (B, 10) betas
         self.shape_head = nn.Sequential(
@@ -156,16 +159,29 @@ class BodyRotationNetV2(BaseModule):
             )
         )
         
-        # ============ Head 2: Body Pose Head ============
+        # ============ Head 2: Global Orient Head ============
+        # ⭐ 新增：预测global_orient (3 dims)，与body_pose共享body task token
+        # Input: (B, num_body_pose_tokens, feat_dim) → flatten
+        # Output: (B, 3) global_orient
+        # ⚠️ 使用更小的hidden_dim避免过度压缩（768→64->3）
+        self.global_orient_head = nn.Sequential(
+            nn.Dropout(dropout),
+            make_linear_layers(
+                [num_body_pose_tokens * feat_dim, 64, 3],  # 512变为64
+                relu_final=False
+            )
+        )
+        
+        # ============ Head 3: Body Pose Head ============
         # ⭐⭐⭐ 简化版本：与其他heads一致的架构 ⭐⭐⭐
         # 修改原因：18个tokens导致维度过高 (13824 dims)，训练容易崩溃
         # 新架构：1个token → 直接MLP，与shape/hand heads一致
         # Input: (B, num_body_pose_tokens, feat_dim) → flatten → (B, num_body_pose_tokens * feat_dim)
-        # Output: (B, 63) body_pose only [root_pose removed!]
+        # Output: (B, 63) body_pose only
         self.body_pose_head = nn.Sequential(
             nn.Dropout(dropout),
             make_linear_layers(
-                [num_body_pose_tokens * feat_dim, hidden_dim, 63],  # 21 body joints × 3
+                [num_body_pose_tokens * feat_dim, hidden_dim, 63],
                 relu_final=False
             )
         )
@@ -220,14 +236,15 @@ class BodyRotationNetV2(BaseModule):
         """
         Forward pass to regress SMPLX parameters from fused task tokens.
         
-        ⭐⭐⭐ 修改：不再预测root_pose和transl ⭐⭐⭐
+        ⭐⭐⭐ 修改：恢复global_orient预测 ⭐⭐⭐
         
         Args:
             fused_task_tokens (Tensor): Fused task tokens (B, N_total, feat_dim)
                 Token layout: [shape (1) | body_pose (1) | left_hand (1) | right_hand (1)]
         
         Returns:
-            dict: Dictionary of SMPLX parameters [root_pose removed!]
+            dict: Dictionary of SMPLX parameters [⭐ 恢复global_orient]
+                - 'global_orient': (B, 3) - Global orientation (Y-axis rotation主要)
                 - 'body_pose': (B, 63) - Body joint rotations
                 - 'shape': (B, 10) - Shape parameters (betas)
                 - 'left_hand_pose': (B, 45) - Left hand pose
@@ -243,6 +260,7 @@ class BodyRotationNetV2(BaseModule):
         start_idx += self.num_shape_tokens
         
         # 2. Body pose tokens: [num_shape_tokens:num_shape_tokens+num_body_pose_tokens]
+        # ⭐ 这些tokens同时用于global_orient和body_pose预测
         body_pose_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_body_pose_tokens, :]
         start_idx += self.num_body_pose_tokens
         
@@ -257,6 +275,40 @@ class BodyRotationNetV2(BaseModule):
         # Head 1: Shape
         shape_input = shape_tokens.view(batch_size, -1)  # (B, num_shape_tokens * feat_dim)
         shape_param = self.shape_head(shape_input)  # (B, 10)
+        
+        # Head 2: Global Orient (⭐ 新增)
+        body_input = body_pose_tokens.view(batch_size, -1)  # (B, num_body_pose_tokens * feat_dim)
+        
+        global_orient_param = self.global_orient_head(body_input)  # (B, 3)
+        
+        # ⚠️ 重要：限制global_orient的输出范围，避免梯度爆炸
+        # 使用tanh将输出限制在[-π, π]范围内
+        global_orient_param = torch.tanh(global_orient_param) * 3.14159
+        
+        # Head 3: Body Pose (与global_orient共享body_input)
+        body_pose_param = self.body_pose_head(body_input)  # (B, 63)
+        
+        # ⚠️ 同样限制body_pose的输出范围
+        body_pose_param = torch.tanh(body_pose_param) * 3.14159
+        
+        # Head 4: Left Hand
+        left_hand_input = left_hand_tokens.view(batch_size, -1)
+        left_hand_param = self.left_hand_head(left_hand_input)  # (B, 45)
+        left_hand_param = torch.tanh(left_hand_param) * 3.14159  # 限制范围
+        
+        # Head 5: Right Hand
+        right_hand_input = right_hand_tokens.view(batch_size, -1)
+        right_hand_param = self.right_hand_head(right_hand_input)  # (B, 45)
+        right_hand_param = torch.tanh(right_hand_param) * 3.14159  # 限制范围
+        
+        # Return dict
+        return {
+            'global_orient': global_orient_param,  # ⭐ 新增
+            'body_pose': body_pose_param,
+            'shape': shape_param,
+            'left_hand_pose': left_hand_param,
+            'right_hand_pose': right_hand_param,
+        }
         
         # Head 2: Body Pose [简化版本，与其他heads一致]
         body_input = body_pose_tokens.view(batch_size, -1)  # (B, num_body_pose_tokens * feat_dim)
@@ -302,11 +354,13 @@ class BodyRotationNetV2(BaseModule):
         
         Returns:
             dict: Dictionary of losses
+                - global_orient_loss: L1 loss for global orientation parameters
                 - body_pose_loss: L1 loss for body pose parameters
                 - shape_loss: L1 loss for shape
                 - left_hand_pose_loss: L1 loss for left hand parameters
                 - right_hand_pose_loss: L1 loss for right hand parameters
                 - mpjpe_loss_body: MPJPE loss for body joints (25)
+                - mpjpe_loss_end: ⭐ MPJPE loss for end effector joints (4: 脚和手腕)
                 - mpjpe_loss_left_hand: MPJPE loss for left hand joints (15, wrist-local)
                 - mpjpe_loss_right_hand: MPJPE loss for right hand joints (15, wrist-local)
                 - mpjpe_loss_mo2cap2: MPJPE loss for mo2cap2 joints (15) - baseline
@@ -315,7 +369,10 @@ class BodyRotationNetV2(BaseModule):
         losses = {}
         
         # ============ SMPLX Parameter Losses ============
-        # ⭐ Root Pose Loss 已删除！
+        # ⭐ Global Orient Loss (新增)
+        if 'global_orient' in output and 'global_orient' in target:
+            global_orient_loss = nn.functional.l1_loss(output['global_orient'], target['global_orient'])
+            losses['global_orient_loss'] = global_orient_loss * self.loss_weight_global_orient
         
         # 1. Body Pose Loss
         if 'body_pose' in output and 'body_pose' in target:
@@ -344,17 +401,17 @@ class BodyRotationNetV2(BaseModule):
         # ⭐ 始终计算3D joint loss用于记录，无论权重是否为0
         if self.use_3d_joint_loss and self.smplx_fk is not None:
             try:
-                # ⭐⭐⭐ 关键：FK必须使用global_orient=0和transl=0 ⭐⭐⭐
-                # 这样才能与preprocessing中的GT对齐！
+                # ⭐⭐⭐ 关键修改：FK使用预测的global_orient ⭐⭐⭐
+                # 现在GT中包含真实的global_orient，所以预测和GT的3D joints都在相同坐标系
                 batch_size = output['body_pose'].shape[0]
                 device = output['body_pose'].device
                 
                 smplx_params_full = {
                     'body_pose': output['body_pose'],         # (B, 63)
-                    'global_orient': torch.zeros(batch_size, 3, device=device),  # ⭐ 强制为0！
+                    'global_orient': output.get('global_orient', torch.zeros(batch_size, 3, device=device)),  # ⭐ 使用预测值！
                     'betas': output['shape'],                  # (B, 10)
                     # 以下参数对body和hand joints没有影响，补0即可
-                    'transl': torch.zeros(batch_size, 3, device=device),       # ⭐ 强制为0！
+                    'transl': torch.zeros(batch_size, 3, device=device),       # 仍为0（不预测transl）
                     'jaw_pose': torch.zeros(batch_size, 3, device=device),     # (B, 3)
                     'left_eye_pose': torch.zeros(batch_size, 3, device=device),  # (B, 3)
                     'right_eye_pose': torch.zeros(batch_size, 3, device=device), # (B, 3)
@@ -363,10 +420,10 @@ class BodyRotationNetV2(BaseModule):
                 }
                 
                 # SMPLX FK: pred params → pred joints (B, 127, 3)
-                # ⭐ 使用global_orient=0，与preprocessing一致
+                # ⭐ 使用预测的global_orient，与GT一致
                 pred_joints_3d = self.smplx_fk(
                     body_pose=smplx_params_full['body_pose'],
-                    global_orient=smplx_params_full['global_orient'],  # ⭐ 0!
+                    global_orient=smplx_params_full['global_orient'],  # ⭐ 使用预测值！
                     betas=smplx_params_full['betas'],
                     left_hand_pose=smplx_params_full['left_hand_pose'],
                     right_hand_pose=smplx_params_full['right_hand_pose'],
@@ -394,6 +451,22 @@ class BodyRotationNetV2(BaseModule):
                         align_root=False  # Already pelvis-centered
                     )
                     losses['mpjpe_loss_body'] = mpjpe_body * self.loss_weight_joint_body
+                
+                # ⭐⭐⭐ NEW: End Effector MPJPE Loss (4 joints: 脚和手腕) ⭐⭐⭐
+                # 从body joints (25)中选择索引(10,11,20,21)：左右脚、左右手腕
+                # 目的：着重优化末端关节的准确性，尤其是脚步定位
+                if target_joints_3d_body is not None:
+                    # 末端关节索引：[10:左脚, 11:右脚, 20:左手腕, 21:右手腕]
+                    end_joint_indices = [10, 11, 20, 21]
+                    pred_joints_end = pred_joints_body[:, end_joint_indices, :]  # (B, 4, 3)
+                    target_joints_end = target_joints_3d_body[:, end_joint_indices, :]  # (B, 4, 3)
+                    
+                    mpjpe_end, _ = compute_mpjpe(
+                        pred_joints_end,
+                        target_joints_end,
+                        align_root=False  # Already pelvis-centered
+                    )
+                    losses['mpjpe_loss_end'] = mpjpe_end * self.loss_weight_joint_end
                 
                 # Loss 2: Left Hand MPJPE (15 joints, wrist-local)
                 # ⭐ 始终计算，用于监控，权重为0时不参与反向传播

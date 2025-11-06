@@ -387,15 +387,15 @@ class DualViewPose(BasePose):
                     extract_right_hand_local_joints
                 )
                 
-                # ⭐⭐⭐ 关键：与training保持一致，使用global_orient=0 ⭐⭐⭐
+                # ⭐⭐⭐ 关键修改：使用预测的global_orient ⭐⭐⭐
                 # Compute full SMPLX joints (B, 127, 3)
                 batch_size = smplx_params['body_pose'].shape[0]
                 device = smplx_params['body_pose'].device
                 
-                # 构建完整SMPLX参数用于FK（与training中get_loss完全一致）
+                # 构建完整SMPLX参数用于FK（使用预测的global_orient）
                 pred_joints_full = self.smplx_head.smplx_fk(
                     body_pose=smplx_params['body_pose'],
-                    global_orient=torch.zeros(batch_size, 3, device=device),  # ⭐ 强制为0！
+                    global_orient=smplx_params.get('global_orient', torch.zeros(batch_size, 3, device=device)),  # ⭐ 使用预测值！
                     betas=smplx_params['shape'],
                     left_hand_pose=smplx_params['left_hand_pose'],
                     right_hand_pose=smplx_params['right_hand_pose'],
@@ -524,11 +524,17 @@ class DualViewPose(BasePose):
         if gt_joints_3d_right_hand is not None:
             results['keypoints_3d_right_hand_gt'] = gt_joints_3d_right_hand.detach().cpu().numpy()  # (B, 15, 3)
         
-        # ⭐ Add wholebody joints (55 joints) for compatibility
+        # ⭐ Add wholebody joints (55 joints) for compatibility  
         if pred_joints_3d_wholebody is not None:
             results['keypoints_3d_wholebody'] = pred_joints_3d_wholebody.detach().cpu().numpy()  # (B, 55, 3)
+        else:
+            print(f"❌ ERROR: pred_wholebody is None in forward_test! SMPLX FK may have failed.")
+            
         if gt_joints_3d_wholebody is not None:
             results['keypoints_3d_wholebody_gt'] = gt_joints_3d_wholebody.detach().cpu().numpy()  # (B, 55, 3)
+        else:
+            # 这个警告是必要的，因为dataset声称有wholebody但pipeline没传过来
+            print(f"⚠️  WARNING: gt_wholebody is None! Check if 'wholebody_local_joints' is in meta_keys of CollectDual")
         
         # Add GT SMPLX parameters for evaluation
         if gt_smplx_params is not None:

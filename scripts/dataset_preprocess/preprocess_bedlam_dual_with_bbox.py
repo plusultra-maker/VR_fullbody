@@ -519,21 +519,24 @@ def smplx_forward(smplx_model, smplx_params, device='cuda'):
     """
     SMPLX前向传播，获取3D关节位置
     
-    ⭐⭐⭐ 重要修改：强制 global_orient=0 以对齐训练时的FK ⭐⭐⭐
+    ⭐⭐⭐ 重要更新：使用真实的 global_orient（包含Yaw旋转） ⭐⭐⭐
     
-    原因：
-    - 训练时模型不预测 global_orient（只预测 body_pose, betas, hand_pose）
-    - 训练中FK使用 global_orient=0
-    - 因此preprocessing也必须使用 global_orient=0 来计算GT 3D joints
-    - 这样GT和预测的3D joints才在同一个局部坐标系（以pelvis为原点，无全局旋转）
+    修改历史：
+    - 之前版本：强制 global_orient=0 以对齐训练时的FK（仅用于局部坐标）
+    - 当前版本：使用完整的 global_orient，包括：
+      * 第0维和第2维：从NPZ数据直接获取
+      * 第1维（Y轴旋转/Yaw）：从CSV的Yaw角度转换而来
+    
+    这样GT和预测的3D joints都在全局坐标系中，包含真实的全局旋转。
     
     Args:
         smplx_model: SMPLX模型
         smplx_params: dict包含 body_pose, betas, global_orient, transl, hand_pose等
+                     注意：global_orient应已经包含正确的Yaw旋转（第1维）
         device: 'cuda' or 'cpu'
     
     Returns:
-        joints_3d: (127, 3) numpy array, SMPLX 3D关节位置（局部坐标系）
+        joints_3d: (127, 3) numpy array, SMPLX 3D关节位置（全局坐标系）
     """
     # 转换为tensor并移到设备
     def to_tensor(x):
@@ -541,14 +544,14 @@ def smplx_forward(smplx_model, smplx_params, device='cuda'):
             return torch.from_numpy(x).float().to(device)
         return x
     
-    # ⭐⭐⭐ 强制 global_orient=0，与训练时FK对齐 ⭐⭐⭐
-    global_orient_zero = torch.zeros(1, 3, device=device)
+    # ⭐ 使用真实的 global_orient（包含Yaw旋转）
+    global_orient = to_tensor(smplx_params['global_orient']).reshape(1, -1)
     
     # SMPLX前向
     output = smplx_model(
         body_pose=to_tensor(smplx_params['body_pose']).reshape(1, -1),
         betas=to_tensor(smplx_params['betas']).unsqueeze(0),
-        global_orient=global_orient_zero,  # ⭐ 强制为0（不使用原始值）
+        global_orient=global_orient,  # ⭐ 使用真实值，不再强制为0
         transl=to_tensor(smplx_params['transl']).unsqueeze(0),
         jaw_pose=to_tensor(smplx_params.get('jaw_pose', np.zeros(3))).reshape(1, -1),
         leye_pose=to_tensor(smplx_params.get('left_eye_pose', np.zeros(3))).reshape(1, -1),
@@ -893,6 +896,153 @@ def load_smplx_annotations(smplx_dir, paired_images):
 
 
 # ============================================================================
+# CSV解析：获取每个sequence的Yaw旋转初始化
+# ============================================================================
+
+def parse_yaw_from_csv(csv_path):
+    """
+    从CSV文件中解析每个sequence的Yaw旋转角度
+    
+    CSV格式（每两行一组）：
+    1,Group,None,0.0,0.0,100.0,0.0,0.0,0.0,sequence_name=seq_000000;frames=264;camera_hfov=65.470451
+    2,Body,male_37_nl_6248_0016,370.06,99.78,0.0,40.08,0.0,0.0,start_frame=1;texture_body=...
+    
+    关注：
+    - Group行的Comment列中的sequence_name
+    - Body行的Yaw列（单位：度，范围0-360，顺时针为正）
+    
+    Args:
+        csv_path: CSV文件路径
+    
+    Returns:
+        dict: {sequence_name: yaw_degrees}
+              例如 {'seq_000000': 40.08, 'seq_000001': 279.09, ...}
+    """
+    import csv
+    import re
+    
+    if not os.path.exists(csv_path):
+        print(f"⚠️  Warning: CSV file not found: {csv_path}")
+        return {}
+    
+    print(f"\n📄 解析CSV文件: {csv_path}")
+    
+    yaw_map = {}
+    current_sequence = None
+    
+    try:
+        with open(csv_path, 'r', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            
+            for row in reader:
+                row_type = row.get('Type', '')
+                
+                if row_type == 'Group':
+                    # 解析sequence_name
+                    comment = row.get('Comment', '')
+                    match = re.search(r'sequence_name=([^;]+)', comment)
+                    if match:
+                        current_sequence = match.group(1)
+                
+                elif row_type == 'Body' and current_sequence is not None:
+                    # 读取Yaw角度
+                    yaw_str = row.get('Yaw', '0.0')
+                    try:
+                        yaw_degrees = float(yaw_str)
+                        yaw_map[current_sequence] = yaw_degrees
+                    except ValueError:
+                        print(f"⚠️  Warning: Invalid Yaw value for {current_sequence}: {yaw_str}")
+                        yaw_map[current_sequence] = 0.0
+                    
+                    current_sequence = None  # 重置，等待下一个Group
+        
+        print(f"✅ 成功解析 {len(yaw_map)} 个sequence的Yaw角度")
+        
+        # 显示前5个示例
+        print("\n📊 Yaw角度示例（前5个）:")
+        for i, (seq, yaw) in enumerate(list(yaw_map.items())[:5]):
+            print(f"   {seq}: {yaw:.2f}°")
+        if len(yaw_map) > 5:
+            print(f"   ... 还有 {len(yaw_map) - 5} 个")
+        
+        return yaw_map
+    
+    except Exception as e:
+        print(f"❌ 解析CSV失败: {e}")
+        return {}
+
+
+def convert_yaw_to_global_orient_y(yaw_degrees):
+    """
+    将CSV中的Yaw角度转换为SMPLX global_orient的第二维（Y轴旋转）
+    
+    转换规则：
+    1. CSV的Yaw: 度数，0-360，俯视顺时针为正
+    2. SMPLX global_orient[1]: 弧度，逆时针为正
+    3. 转换公式: global_orient_y = -yaw_degrees * pi / 180
+    4. 归一化到 [-pi, pi]
+    
+    Args:
+        yaw_degrees: Yaw角度（度数，0-360）
+    
+    Returns:
+        float: global_orient的Y轴分量（弧度，[-pi, pi]）
+    """
+    # 转换为弧度并取负（因为坐标系方向相反）
+    yaw_rad = -np.deg2rad(yaw_degrees)
+    
+    # 归一化到 [-pi, pi]
+    yaw_rad = np.arctan2(np.sin(yaw_rad), np.cos(yaw_rad))
+    
+    return yaw_rad
+
+
+# ============================================================================
+# 读取已有PKL并构建bbox映射
+# ============================================================================
+
+def load_existing_bbox_map(pkl_path):
+    """
+    从已有PKL文件中加载bbox映射
+    
+    Args:
+        pkl_path: 已有PKL文件路径
+    
+    Returns:
+        bbox_map: dict, key='3rd_img_path', value={'bbox_3rd': ..., 'bbox_3rd_raw': ..., 'bbox_quality': ...}
+    """
+    if not os.path.exists(pkl_path):
+        print(f"   ⚠️  Existing PKL not found: {pkl_path}")
+        return {}
+    
+    print(f"\n📂 加载已有PKL文件: {pkl_path}")
+    try:
+        with open(pkl_path, 'rb') as f:
+            data = pickle.load(f)
+        
+        data_list = data.get('data_list', [])
+        print(f"   ✅ 已加载 {len(data_list)} 条已有数据")
+        
+        # 构建bbox映射表 (以3rd_img_path为key)
+        bbox_map = {}
+        for item in data_list:
+            img_path = item.get('3rd_img_path')
+            if img_path and 'bbox_3rd' in item:
+                bbox_map[img_path] = {
+                    'bbox_3rd': item['bbox_3rd'],
+                    'bbox_3rd_raw': item.get('bbox_3rd_raw'),
+                    'bbox_quality': item.get('bbox_quality', 0.0),
+                }
+        
+        print(f"   📊 Bbox缓存: {len(bbox_map)} 条")
+        return bbox_map
+    
+    except Exception as e:
+        print(f"   ❌ 加载PKL失败: {e}")
+        return {}
+
+
+# ============================================================================
 # 主处理流程
 # ============================================================================
 
@@ -910,10 +1060,20 @@ def process_dual_view_data_with_bbox(
     checkpoint_path=None,
     save_interval=1000,
     batch_size=8,
-    detector_config=None
+    detector_config=None,
+    existing_bbox_map=None,
+    yaw_map=None  # ⭐ 新增：每个sequence的Yaw角度映射
 ):
     """
     处理双视角数据，生成训练用的PKL格式（包含bbox）
+    
+    ⭐ 支持增量处理：
+    - 如果提供 existing_bbox_map，则对已存在的图片复用bbox，只检测新图片的bbox
+    - 所有关节位置（joint pos GT）都会重新计算，确保一致性
+    
+    ⭐ 支持global_orient修正：
+    - 如果提供 yaw_map，则使用CSV中的Yaw角度修正global_orient第1维（Y轴旋转）
+    - global_orient[0,2]维从NPZ获取，第1维 = NPZ值 + CSV_Yaw转换值
     
     Args:
         paired_images: 配对的图片列表
@@ -930,6 +1090,8 @@ def process_dual_view_data_with_bbox(
         save_interval: 自动保存间隔（帧数）
         batch_size: bbox检测批量大小（GPU加速）
         detector_config: mmdet config 对象（用于 mmdet 2.x 兼容性）
+        existing_bbox_map: dict, 已有bbox映射 (key='3rd_img_path', value={'bbox_3rd': ..., 'bbox_3rd_raw': ..., 'bbox_quality': ...})
+        yaw_map: dict, 每个sequence的Yaw角度 (key='seq_000000', value=yaw_degrees)
     
     Returns:
         data_list: list of dict
@@ -938,6 +1100,10 @@ def process_dual_view_data_with_bbox(
     print("🔄 处理双视角数据（含Bbox预计算）")
     print("=" * 80)
     print(f"   Batch size: {batch_size} (GPU加速)")
+    
+    # ⭐ 检查是否使用增量模式
+    if existing_bbox_map:
+        print(f"   ✨ 增量模式: 复用 {len(existing_bbox_map)} 个已有bbox")
     
     # 尝试从checkpoint恢复
     start_idx = 0
@@ -980,26 +1146,65 @@ def process_dual_view_data_with_bbox(
     # 只处理未处理的部分
     remaining_images = paired_images[start_idx:]
     
-    # 预先进行批量bbox检测（GPU加速）
+    # ⭐ 增量bbox检测：检查哪些图片需要重新检测
     print("\n" + "=" * 80)
-    print("🔍 批量检测3rd view bbox (GPU加速)")
+    print("🔍 准备bbox检测 (增量模式)")
     print("=" * 80)
     
-    third_img_paths = [os.path.join(third_img_dir, pair['3rd_path']) for pair in remaining_images]
+    # 构建映射：索引 -> bbox数据 (None表示需要检测)
+    bbox_results = []
+    images_to_detect = []
+    detect_indices = []
     
-    # 分批进行检测
-    all_bboxes = []
-    for batch_start in tqdm(range(0, len(third_img_paths), batch_size), desc="Detecting bboxes"):
-        batch_end = min(batch_start + batch_size, len(third_img_paths))
-        batch_paths = third_img_paths[batch_start:batch_end]
+    for idx, pair in enumerate(remaining_images):
+        img_path = pair['3rd_path']
         
-        batch_bboxes = detect_person_bbox_batch(detector, batch_paths, conf_thr=conf_thr, device=device, detector_config=detector_config)
-        all_bboxes.extend(batch_bboxes)
+        # 检查是否有缓存的bbox
+        if existing_bbox_map and img_path in existing_bbox_map:
+            # 复用已有bbox
+            cached_bbox = existing_bbox_map[img_path]
+            bbox_results.append(cached_bbox)
+        else:
+            # 需要检测
+            bbox_results.append(None)
+            images_to_detect.append(os.path.join(third_img_dir, img_path))
+            detect_indices.append(idx)
     
-    print(f"✅ Batch detection complete: {len(all_bboxes)} frames processed")
+    reused_count = sum([1 for b in bbox_results if b is not None])
+    new_detect_count = len(images_to_detect)
     
-    # 现在逐帧处理数据和关节
-    for idx, (pair, bbox_raw) in enumerate(tqdm(zip(remaining_images, all_bboxes), desc="Processing frames", initial=start_idx, total=len(paired_images))):
+    print(f"   ✅ 复用已有bbox: {reused_count} 张")
+    print(f"   🔍 需要检测新bbox: {new_detect_count} 张")
+    
+    # 批量检测新图片的bbox
+    if new_detect_count > 0:
+        print(f"\n   🚀 开始批量检测新图片bbox...")
+        all_new_bboxes = []
+        
+        for batch_start in tqdm(range(0, len(images_to_detect), batch_size), desc="Detecting new bboxes"):
+            batch_end = min(batch_start + batch_size, len(images_to_detect))
+            batch_paths = images_to_detect[batch_start:batch_end]
+            
+            batch_bboxes = detect_person_bbox_batch(detector, batch_paths, conf_thr=conf_thr, device=device, detector_config=detector_config)
+            all_new_bboxes.extend(batch_bboxes)
+        
+        # 将新检测的bbox填入结果列表
+        for det_idx, bbox_raw in zip(detect_indices, all_new_bboxes):
+            # 需要处理 bbox_raw（XYXY格式）并封装为与缓存格式一致的结构
+            # 注意：此时还未经过 process_bbox，所以只存储原始检测结果
+            # 真正的 process_bbox 会在下面的主循环中统一处理
+            bbox_results[det_idx] = {'bbox_3rd_raw': bbox_raw, 'bbox_3rd': None, 'bbox_quality': None}
+        
+        print(f"   ✅ 新bbox检测完成!")
+    else:
+        print(f"   ✨ 全部bbox已缓存，跳过检测!")
+    
+    # 现在逐帧处理数据和关节（所有关节都重新计算）
+    print("\n" + "=" * 80)
+    print("🔄 处理关节数据（重新计算所有关节GT）")
+    print("=" * 80)
+    
+    for idx, (pair, bbox_data) in enumerate(tqdm(zip(remaining_images, bbox_results), desc="Processing frames", initial=start_idx, total=len(paired_images))):
         seq_num = pair['seq_num']
         frame_num = pair['frame_num']
         
@@ -1032,10 +1237,36 @@ def process_dual_view_data_with_bbox(
         # [120:165] = right_hand_pose (45维, MANO PCA系数)
         poses_frame = seq_data['poses'][frame_id].astype(np.float32)
         
+        # ⭐ 构建global_orient：结合NPZ数据和CSV的Yaw旋转
+        # 1. 从NPZ获取原始global_orient (3,)
+        global_orient_npz = seq_data['global_ori'][frame_id].astype(np.float32)  # shape: (3,)
+        
+        # 2. 如果有yaw_map，修正第1维（Y轴旋转）
+        # ⚠️ 注意：seq_num是'000000'，yaw_map的key是'seq_000000'
+        seq_key = f"seq_{seq_num}"  # 添加前缀
+        if yaw_map and seq_key in yaw_map:
+            yaw_degrees = yaw_map[seq_key]
+            yaw_offset_rad = convert_yaw_to_global_orient_y(yaw_degrees)
+            
+            # 叠加Yaw偏移到第1维
+            global_orient_corrected = global_orient_npz.copy()
+            global_orient_corrected[1] = global_orient_npz[1] + yaw_offset_rad
+            
+            # 归一化第1维到 [-pi, pi]
+            global_orient_corrected[1] = np.arctan2(
+                np.sin(global_orient_corrected[1]), 
+                np.cos(global_orient_corrected[1])
+            )
+        else:
+            # 没有Yaw信息，使用原始值
+            global_orient_corrected = global_orient_npz
+            print(f"   ⚠️  Error: Missing Yaw info for sequence seq_{seq_num}, cannot correct global_orient!")
+            exit(1)
+        
         smplx_params = {
             'body_pose': poses_frame[3:66],          # (63,) 身体姿势
             'betas': seq_data['betas'].astype(np.float32),
-            'global_orient': seq_data['global_ori'][frame_id].astype(np.float32),
+            'global_orient': global_orient_corrected,  # ⭐ 使用修正后的global_orient
             'transl': seq_data['trans'][frame_id].astype(np.float32),
             'jaw_pose': poses_frame[66:69],          # (3,) 下巴姿势
             'left_eye_pose': poses_frame[69:72],     # (3,) 左眼姿势
@@ -1065,69 +1296,107 @@ def process_dual_view_data_with_bbox(
             skipped_count += 1
             continue
         
-        # ========== 使用预检测的bbox ==========
-        if bbox_raw is None:
-            # 检测失败，使用整图作为fallback
-            img = cv2.imread(os.path.join(third_img_dir, pair['3rd_path']))
-            if img is None:
+        # ========== 处理bbox（支持缓存复用和新检测） ==========
+        img_path = os.path.join(third_img_dir, pair['3rd_path'])
+        
+        # 判断bbox来源并处理
+        if bbox_data is None:
+            # ⚠️ 没有bbox数据（不应该发生，但做fallback）
+            # 需要读取图片尺寸
+            try:
+                from PIL import Image
+                with Image.open(img_path) as img_pil:
+                    img_w, img_h = img_pil.size
+            except Exception as e:
+                print(f"\n❌ Error reading image size for {pair['3rd_path']}: {e}")
                 skipped_count += 1
                 continue
             
-            img_h, img_w = img.shape[:2]
             bbox_raw = np.array([0, 0, img_w, img_h, 0.0], dtype=np.float32)
             bbox_failed_count += 1
+            bbox_processed = None
+            bbox_quality = 0.0
+        
+        elif bbox_data.get('bbox_3rd') is not None:
+            # ⭐ 情况1: 从缓存复用（已经处理过的bbox）
+            # ✅ 性能优化：直接使用缓存数据，不读取图片！
+            bbox_processed = bbox_data['bbox_3rd']
+            bbox_raw = bbox_data.get('bbox_3rd_raw')
+            bbox_quality = bbox_data.get('bbox_quality', 0.0)
+            
+            # 如果缓存的bbox_raw不存在，从处理后的bbox反推一个（仅用于可视化）
+            if bbox_raw is None:
+                x, y, w, h = bbox_processed
+                bbox_raw = np.array([x, y, x+w, y+h, 1.0], dtype=np.float32)
+        
         else:
-            img = cv2.imread(os.path.join(third_img_dir, pair['3rd_path']))
-            if img is None:
+            # ⭐ 情况2: 新检测的bbox（需要处理）
+            # 需要读取图片尺寸来处理bbox
+            try:
+                from PIL import Image
+                with Image.open(img_path) as img_pil:
+                    img_w, img_h = img_pil.size
+            except Exception as e:
+                print(f"\n❌ Error reading image size for {pair['3rd_path']}: {e}")
                 skipped_count += 1
                 continue
-            img_h, img_w = img.shape[:2]
+            
+            bbox_raw = bbox_data.get('bbox_3rd_raw')
+            
+            if bbox_raw is None:
+                # 检测失败，使用整图作为fallback
+                bbox_raw = np.array([0, 0, img_w, img_h, 0.0], dtype=np.float32)
+                bbox_failed_count += 1
+            
+            # 转换格式 XYXY -> XYWH
+            bbox_xywh = xyxy_to_xywh(bbox_raw)
+            
+            # SMPLer-X风格处理bbox
+            bbox_processed = process_bbox(
+                bbox_xywh,
+                img_w, 
+                img_h, 
+                ratio=bbox_ratio, 
+                aspect_ratio=192/256
+            )
+            
+            if bbox_processed is None:
+                # 如果处理后仍然无效，使用整图
+                margin = 0.1
+                bbox_processed = np.array([
+                    img_w * margin,
+                    img_h * margin,
+                    img_w * (1 - 2 * margin),
+                    img_h * (1 - 2 * margin)
+                ], dtype=np.float32)
+            
+            # 评估bbox质量
+            bbox_quality = assess_bbox_quality(bbox_processed, (img_h, img_w))
         
-        # 转换格式 XYXY -> XYWH
-        bbox_xywh = xyxy_to_xywh(bbox_raw)
-        
-        # SMPLer-X风格处理bbox
-        bbox_processed = process_bbox(
-            bbox_xywh,
-            img_w, 
-            img_h, 
-            ratio=bbox_ratio, 
-            aspect_ratio=192/256
-        )
-        
-        if bbox_processed is None:
-            # 如果处理后仍然无效，使用整图
-            margin = 0.1
-            bbox_processed = np.array([
-                img_w * margin,
-                img_h * margin,
-                img_w * (1 - 2 * margin),
-                img_h * (1 - 2 * margin)
-            ], dtype=np.float32)
-        
-        # 评估bbox质量
-        bbox_quality = assess_bbox_quality(bbox_processed, (img_h, img_w))
         bbox_quality_stats.append(bbox_quality)
         
-        # 可视化（可选）
+        # 可视化（可选，只在需要时读取完整图片）
         if visualize and vis_output_dir and processed_count < 100:
-            vis_img = img.copy()
-            
-            # 画原始检测框（红色）
-            x1, y1, x2, y2 = bbox_raw[:4].astype(int)
-            cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 0, 255), 2)
-            cv2.putText(vis_img, f'Raw: {bbox_raw[4]:.2f}', 
-                       (x1, y1-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
-            
-            # 画处理后的框（绿色）
-            x, y, w, h = bbox_processed.astype(int)
-            cv2.rectangle(vis_img, (x, y), (x+w, y+h), (0, 255, 0), 2)
-            cv2.putText(vis_img, f'Processed (Q={bbox_quality:.2f})', 
-                       (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
-            
-            # 保存
-            vis_path = os.path.join(vis_output_dir, f"bbox_{pair['3rd_path']}")
-            cv2.imwrite(vis_path, vis_img)
+            # ⚠️ 只有在可视化时才读取完整图片（避免性能损失）
+            img = cv2.imread(img_path)
+            if img is not None:
+                vis_img = img.copy()
+                
+                # 画原始检测框（红色）
+                x1, y1, x2, y2 = bbox_raw[:4].astype(int)
+                cv2.rectangle(vis_img, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                cv2.putText(vis_img, f'Raw: {bbox_raw[4]:.2f}', 
+                           (x1, y1-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+                
+                # 画处理后的框（绿色）
+                x, y, w, h = bbox_processed.astype(int)
+                cv2.rectangle(vis_img, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                cv2.putText(vis_img, f'Processed (Q={bbox_quality:.2f})', 
+                           (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+                
+                # 保存
+                vis_path = os.path.join(vis_output_dir, f"bbox_{pair['3rd_path']}")
+                cv2.imwrite(vis_path, vis_img)
         
         # 构建数据项
         data_item = {
@@ -1209,6 +1478,10 @@ def main():
                         help='SMPLX model directory')
     parser.add_argument('--output_pkl', type=str, required=True,
                         help='Output PKL file path')
+    parser.add_argument('--read_from_pkl', type=str, default=None,
+                        help='⭐ Read from existing PKL to reuse bbox cache (incremental mode)')
+    parser.add_argument('--csv_path', type=str, default=None,
+                        help='⭐ CSV file path for Yaw rotation (e.g., be_seq_highbmi.csv)')
     parser.add_argument('--det_config', type=str, default=None,
                         help='MMDet detector config file')
     parser.add_argument('--det_checkpoint', type=str, default=None,
@@ -1266,9 +1539,25 @@ def main():
     print(f"   Bbox expansion ratio: {args.bbox_ratio}")
     print(f"   Batch size: {args.batch_size}")
     print(f"   Output: {args.output_pkl}")
+    if args.read_from_pkl:
+        print(f"   ⭐ Incremental mode: reading from {args.read_from_pkl}")
     if args.resume:
         print(f"   Resume: True")
         print(f"   Checkpoint: {args.checkpoint_path}")
+    
+    # ⭐ 步骤0: 加载已有bbox缓存（如果指定）
+    existing_bbox_map = {}
+    if args.read_from_pkl:
+        existing_bbox_map = load_existing_bbox_map(args.read_from_pkl)
+    
+    # ⭐ 步骤0.5: 解析CSV获取Yaw旋转（如果指定）
+    yaw_map = {}
+    if args.csv_path:
+        yaw_map = parse_yaw_from_csv(args.csv_path)
+        if yaw_map:
+            print(f"   ✅ 成功加载 {len(yaw_map)} 个sequence的Yaw数据")
+        else:
+            print(f"   ⚠️  Warning: 未能从CSV加载Yaw数据，将使用NPZ原始global_orient")
     
     # 步骤1: 扫描图片配对
     paired_images = scan_image_pairs(args.pov_img_dir, args.third_img_dir)
@@ -1287,13 +1576,40 @@ def main():
         smplx_models[gender] = load_smplx_model(args.smplx_model_dir, gender, device)
     print("✅ SMPLX models loaded (male, female)")
     
-    # 步骤4: 初始化MMDetection检测器
-    print("\n" + "=" * 80)
-    print("📦 初始化MMDetection检测器")
-    print("=" * 80)
+    # ⭐ 步骤3.5: 检查是否需要初始化检测器
+    # 如果所有图片的bbox都已缓存，则跳过detector初始化（节省时间）
+    need_detector = False
+    if existing_bbox_map:
+        # 检查有多少图片需要新检测
+        missing_count = 0
+        for pair in paired_images:
+            if pair['3rd_path'] not in existing_bbox_map:
+                missing_count += 1
+        
+        if missing_count > 0:
+            need_detector = True
+            print(f"\n💡 发现 {missing_count} 张图片需要检测bbox，将初始化检测器")
+        else:
+            print(f"\n✨ 所有图片的bbox均已缓存，跳过检测器初始化（节省时间）")
+    else:
+        # 没有缓存，需要检测所有图片
+        need_detector = True
     
-    detector, detector_config = init_mmdet_detector(args.det_config, args.det_checkpoint, device)
-    print("✅ Detector initialized")
+    # 步骤4: 初始化MMDetection检测器（如果需要）
+    detector = None
+    detector_config = None
+    
+    if need_detector:
+        print("\n" + "=" * 80)
+        print("📦 初始化MMDetection检测器")
+        print("=" * 80)
+        
+        detector, detector_config = init_mmdet_detector(args.det_config, args.det_checkpoint, device)
+        print("✅ Detector initialized")
+    else:
+        print("\n" + "=" * 80)
+        print("⏭️  跳过检测器初始化（不需要检测新bbox）")
+        print("=" * 80)
     
     # 步骤5: 处理数据（含bbox检测）
     data_list = process_dual_view_data_with_bbox(
@@ -1310,7 +1626,9 @@ def main():
         checkpoint_path=args.checkpoint_path if args.resume else None,
         save_interval=args.save_interval,
         batch_size=args.batch_size,
-        detector_config=detector_config
+        detector_config=detector_config,
+        existing_bbox_map=existing_bbox_map,  # ⭐ 传入bbox缓存
+        yaw_map=yaw_map  # ⭐ 传入Yaw旋转映射
     )
     
     # 步骤6: 保存PKL

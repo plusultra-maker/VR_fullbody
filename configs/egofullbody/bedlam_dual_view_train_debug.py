@@ -194,6 +194,7 @@ model = dict(
     ),
     
     # Cross-View Fusion: 3-layer Transformer
+    # ⭐ NEW: 添加 view-specific positional encoding 以区分不同视角的tokens
     fusion_neck=dict(
         type='CrossViewFusion',
         embed_dim=768,
@@ -201,6 +202,7 @@ model = dict(
         num_heads=12,
         mlp_ratio=4.0,
         dropout=0.1,
+        use_view_embedding=True,  # ⭐ 启用视角特定位置编码（默认开启）
     ),
     
     # SMPLX Regression Head (BodyRotationNetV2 - 4 heads架构)
@@ -222,7 +224,7 @@ model = dict(
         
         # ⭐⭐⭐ Loss权重配置 - 可在config中调整！⭐⭐⭐
         # SMPLX参数loss权重
-        loss_weight_root_pose=0.0,      # Root orientation (global_orient: 3 dims)
+        loss_weight_root_pose=1.0,      # Root orientation (global_orient: 3 dims) ⭐ 启用！
         loss_weight_body_pose=1.0,      # Body joint rotations (body_pose: 63 dims)
         loss_weight_shape=0.1,          # Shape parameters (betas: 10 dims)
         loss_weight_left_hand=1.0,      # Left hand pose (left_hand_pose: 45 dims)
@@ -310,7 +312,7 @@ data = dict(
     
     train=dict(
         type='BedlamDualViewDataset',  # Our custom dual-view dataset
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -320,7 +322,7 @@ data = dict(
     
     val=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -330,7 +332,7 @@ data = dict(
     
     test=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,

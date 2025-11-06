@@ -194,6 +194,7 @@ model = dict(
     ),
     
     # Cross-View Fusion: 3-layer Transformer
+    # ⭐ NEW: 添加 view-specific positional encoding 以区分不同视角的tokens
     fusion_neck=dict(
         type='CrossViewFusion',
         embed_dim=768,
@@ -201,6 +202,7 @@ model = dict(
         num_heads=12,
         mlp_ratio=4.0,
         dropout=0.1,
+        use_view_embedding=True,  # ⭐ 启用视角特定位置编码（默认开启）
     ),
     
     # SMPLX Regression Head (BodyRotationNetV2 - 4 heads架构)
@@ -222,7 +224,8 @@ model = dict(
         
         # ⭐⭐⭐ Loss权重配置 - 可在config中调整！⭐⭐⭐
         # SMPLX参数loss权重
-        loss_weight_root_pose=0.0,      # Root orientation (global_orient: 3 dims)
+        # ⚠️ 修复梯度爆炸：降低global_orient权重，避免其梯度淹没其他参数
+        loss_weight_root_pose=0.1,      # Root orientation (global_orient: 3 dims) - 降低！
         loss_weight_body_pose=1.0,      # Body joint rotations (body_pose: 63 dims)
         loss_weight_shape=0.1,          # Shape parameters (betas: 10 dims)
         loss_weight_left_hand=1.0,      # Left hand pose (left_hand_pose: 45 dims)
@@ -230,10 +233,12 @@ model = dict(
         
         # 3D joint loss权重
         # ⭐ 3D Joint Loss Weights（新方案：拆分为body+hand）
+        # ⚠️ 降低权重避免通过FK梯度回传导致global_orient梯度爆炸
         loss_weight_joint_mo2cap2=0.0,     # Mo2Cap2 15关节（用于baseline对比，不参与训练）
-        loss_weight_joint_body=3.0,        # ⭐ Body 25关节 MPJPE loss
-        loss_weight_joint_left_hand=3.0,   # ⭐ 左手15关节 local MPJPE loss
-        loss_weight_joint_right_hand=3.0,  # ⭐ 右手15关节 local MPJPE loss
+        loss_weight_joint_body=1,        # ⭐ Body 25关节 MPJPE loss - 降低！
+        loss_weight_joint_left_hand=1.0,   # ⭐ 左手15关节 local MPJPE loss
+        loss_weight_joint_right_hand=1.0,  # ⭐ 右手15关节 local MPJPE loss
+        loss_weight_joint_end=1.0,         # ⭐⭐⭐ 末端关节（脚和手腕）MPJPE loss - 降低！
         loss_weight_joint_wholebody=0.0,   # 已弃用（保留兼容性）
     ),
     
@@ -310,7 +315,7 @@ data = dict(
     
     train=dict(
         type='BedlamDualViewDataset',  # Our custom dual-view dataset
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/train.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/train.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -320,7 +325,7 @@ data = dict(
     
     val=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -330,7 +335,7 @@ data = dict(
     
     test=dict(
         type='BedlamDualViewDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_hand_split/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_with_global/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,

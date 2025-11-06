@@ -1,3 +1,22 @@
+## TO DO in the future
+- camera & render
+  - 调整fisheye的角度，其实应该翘起来一点，大概45度比较好
+  - fisheye的数学模型确认，和real camera的对齐
+  - domain adaptation
+    - 2D loss
+    - 3D loss
+- data
+  - real world 可以用rerender fix 得到数据
+  - 甚至可以拿real world的3rd image和ego image来做一些mixture fine-tune
+- model
+  - 首先整理一下val的计算，现在有些重复的，也有些不知道到底跟weight有没有关系
+
+## 11.6
+- [ ] bug fixing
+  - 看实验结果，global ori的预测可能很差，因此我们要确认一下gt是不是正确的
+    - 确认了，gt的global ori是正确的, 面朝x轴负方向是面对镜头
+  - 似乎test还不兼容新的数据集形式，同时test对model的load也有一大堆不对应的
+
 ## 11.5
 - [x] bug fixing
   - 目前改的split hands joints 版本
@@ -7,19 +26,33 @@
       - 我希望是他可以仍然像是之前一样输出一个wholebody的55joints pos output（就是直接从smplx FK得到的，不需要后面的split hand处理）， 然后单独输出两个hand local joint pos output（纯smplx body的就不需要输出了）
       - 同时要修改visualization脚本，来分别visualize这mo2cap2 joint, wholebody joint, left hand local joint, right hand local joint
 - improvement
-  - get more data 
-  - positional embedding
-  - check grad_norm的意义
+  - [x] get more data 
+    - [x] 恢复global ori的gt计算和输出，目前的data preprocessing中我们把global ori都设置为0了，首先global ori的gt除了平面旋转的维度都是应该可以直接从data获取的。而global的平面旋转的gt也可以用data+csv存储的屏幕旋转初始化来确定。
+      - csv 中的yaw rot正方向是俯视顺时针
+      - smplx global ori的第二维的正方向是逆时针，因此我们需要把csv中的yaw rot取负号
+        - 并且单位为rad，要取余数到[-pi, pi]
+      - 后面可以可视化检查一下
+        - 看实验结果，global ori的预测可能很差，因此我们要确认一下gt是不是正确的 
+          - gt是正确的, 面朝x轴负方向是面对镜头
+    - [x] 恢复model中global ori的预测输出，目前我们把global ori的预测输出给忽略了
+      - 这样我们就可以让model学习到更合理的global ori预测，从而让body pose的预测更加准确
+      - 再确认一下下巴和眼球共9维度是不是被我们的model预测了，是不是参与了FK计算，得到的joint里是不是包括
+        - 没有被预测，要在preprocess里把这些参数也设为0（因为反正我们不关心这些参数）
+  - [x] positional embedding
+  - [x] check grad_norm的意义
   - data usage
-    - 目前smplx FK中我们使用的是male，我觉得我们需要在训练中增加一个性别参数的输出，从而让FK可以根据性别和body shape params来更准确的计算3D joint pos
-    - 恢复global ori的输出，目前的data preprocessing中我们把global ori都设置为0了，首先global ori的gt除了平面旋转的维度都是应该可以直接从data获取的。而global的平面旋转的gt也可以用data+csv存储的屏幕旋转初始化来确定。
-    - 怀疑我们需要想之前deepmimic一样去着重优化末端关节的准确性，尤其是脚步，因此我们对mpjpe loss应该特别的select 出一个joint set来进行更高权重的loss计算（主要是脚和wrist）
+    - [ ] 目前smplx FK中我们使用的是male，我觉得我们需要在训练中增加一个性别参数的输出，从而让FK可以根据性别和body shape params来更准确的计算3D joint pos
+    - [ ] 怀疑我们需要像之前deepmimic一样去着重优化末端关节的准确性，尤其是脚步，因此我们对mpjpe loss应该特别的select 出一个joint set来进行更高权重的loss计算（主要是脚和wrist）
+      - 涉及到的joint是 (10,11,20,21) 即左右foot和左右wrist，可以直接从joint_body获取，其实就是计算loss_joint_body的那25个joint里选出这4个joint来计算一个单独的end joint loss，单独乘以一个更高的权重（写在config里）
   - hand
-    - 首先目前hand的问题
-      - 结果(20251104_015040)来看，hand的global ori很明显不对，而且内部结构很可能overfitting，但因为我们的数据的hand variation本来就不多,所以其实比较难分辨
-        - 理论上说，hand pose estimation从mano的角度来想应该先由body image来大致确定hand的位置和朝向，然后再由hand的crop image来确定更精细的hand pose
-        - 这就需要我们再去思考smplx params是如何表达hand的（包括PCA是不是有帮助）
-      - 考虑还是多去用grab的数据（ check rr）
+    - 首先目前hand的问题我觉得主要在两方面
+      - [ ] hand pose representation (具体解释见grok:"https://grok.com/project/e653ad18-a25c-40ee-9702-4616ac2d3fdb?chat=a5b197bd-b6a2-4808-8286-adf4b6b71aaf" )
+        - 结果(20251104_015040)来看，hand的global ori很明显不对，而且内部结构很可能overfitting，但因为我们的数据的hand variation本来就不多,所以其实比较难分辨
+          - 理论上说，hand pose estimation从mano的角度来想应该先由body image来大致确定hand的位置和朝向，然后再由hand的crop image来确定更精细的hand pose
+          - 这就需要我们再去思考smplx params是如何表达hand的（包括PCA是不是有帮助）
+      - data--本身variation就不多
+        - 虑还是多去用grab的数据（ check bedlam给出的另一部分rr的内容）
+    - hand bbox preprocess (去了解一下先，尤其是没有)
     - IKNet
     - 首先可以先训一个hand的IKNet, 这个
 

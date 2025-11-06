@@ -18,6 +18,7 @@ import copy
 import os
 import pickle
 import numpy as np
+import torch
 from torch.utils.data import Dataset
 
 from mmpose.core.evaluation.pose3d_eval import keypoint_mpjpe
@@ -282,9 +283,19 @@ class BedlamDualViewDataset(Dataset):
         pred_joints_right_hand = []
         gt_joints_right_hand = []
         
+        # ⭐⭐⭐ NEW: End effector joints (4 joints: 脚和手腕)
+        pred_joints_end = []
+        gt_joints_end = []
+        
         # Wholebody (55 joints) - for compatibility
         pred_joints_wholebody = []
         gt_joints_wholebody = []
+        
+        # ⭐ NEW: SMPLX parameters for error calculation
+        pred_params = {'global_orient': [], 'body_pose': [], 'shape': [], 
+                      'left_hand_pose': [], 'right_hand_pose': []}
+        gt_params = {'global_orient': [], 'body_pose': [], 'shape': [], 
+                    'left_hand_pose': [], 'right_hand_pose': []}
         
         for output in outputs:
             # Mo2cap2 joints (baseline comparison)
@@ -320,6 +331,26 @@ class BedlamDualViewDataset(Dataset):
                         gt_joints_body.append(gt_batch[i])
                 elif gt_batch.ndim == 2:
                     gt_joints_body.append(gt_batch)
+            
+            # ⭐⭐⭐ NEW: End effector joints (4 joints from body)
+            # Extract indices [10, 11, 20, 21] from body joints
+            if 'keypoints_3d_body' in output:
+                pred_batch = output['keypoints_3d_body']
+                end_joint_indices = [10, 11, 20, 21]  # left_foot, right_foot, left_wrist, right_wrist
+                if pred_batch.ndim == 3:  # (B, 25, 3)
+                    for i in range(pred_batch.shape[0]):
+                        pred_joints_end.append(pred_batch[i, end_joint_indices, :])  # (4, 3)
+                elif pred_batch.ndim == 2:  # (25, 3)
+                    pred_joints_end.append(pred_batch[end_joint_indices, :])  # (4, 3)
+            
+            if 'keypoints_3d_body_gt' in output:
+                gt_batch = output['keypoints_3d_body_gt']
+                end_joint_indices = [10, 11, 20, 21]
+                if gt_batch.ndim == 3:  # (B, 25, 3)
+                    for i in range(gt_batch.shape[0]):
+                        gt_joints_end.append(gt_batch[i, end_joint_indices, :])  # (4, 3)
+                elif gt_batch.ndim == 2:  # (25, 3)
+                    gt_joints_end.append(gt_batch[end_joint_indices, :])  # (4, 3)
             
             # ⭐ Left hand joints (15, wrist-local)
             if 'keypoints_3d_left_hand' in output:
@@ -371,6 +402,33 @@ class BedlamDualViewDataset(Dataset):
                         gt_joints_wholebody.append(gt_batch[i])
                 elif gt_batch.ndim == 2:
                     gt_joints_wholebody.append(gt_batch)
+            
+            # ⭐ NEW: Collect SMPLX parameters for error metrics
+            if 'smplx_params' in output:
+                pred_smplx = output['smplx_params']
+                for param_name in pred_params.keys():
+                    if param_name in pred_smplx:
+                        param_value = pred_smplx[param_name]
+                        if isinstance(param_value, torch.Tensor):
+                            param_value = param_value.cpu().numpy()
+                        if param_value.ndim == 2:  # (B, D)
+                            for i in range(param_value.shape[0]):
+                                pred_params[param_name].append(param_value[i])
+                        elif param_value.ndim == 1:  # (D,)
+                            pred_params[param_name].append(param_value)
+            
+            if 'smplx_params_gt' in output:
+                gt_smplx = output['smplx_params_gt']
+                for param_name in gt_params.keys():
+                    if param_name in gt_smplx:
+                        param_value = gt_smplx[param_name]
+                        if isinstance(param_value, torch.Tensor):
+                            param_value = param_value.cpu().numpy()
+                        if param_value.ndim == 2:  # (B, D)
+                            for i in range(param_value.shape[0]):
+                                gt_params[param_name].append(param_value[i])
+                        elif param_value.ndim == 1:  # (D,)
+                            gt_params[param_name].append(param_value)
         
         # 计算评估指标
         eval_results = {}
@@ -402,6 +460,20 @@ class BedlamDualViewDataset(Dataset):
             if 'pa-mpjpe' in metric:
                 pa_mpjpe = keypoint_mpjpe(pred_joints_body, gt_joints_body, mask=None, alignment='procrustes')
                 eval_results['PA-MPJPE_body'] = pa_mpjpe
+        
+        # ⭐⭐⭐ NEW: End Effector MPJPE (4 joints: 脚和手腕)
+        if len(pred_joints_end) > 0 and len(gt_joints_end) > 0:
+            pred_joints_end = np.array(pred_joints_end)
+            gt_joints_end = np.array(gt_joints_end)
+            
+            if 'mpjpe' in metric:
+                mpjpe = keypoint_mpjpe(pred_joints_end, gt_joints_end, mask=None)
+                eval_results['MPJPE_end'] = mpjpe
+                print(f"✅ End Effector MPJPE: {mpjpe:.4f} mm ({len(pred_joints_end)} samples, 4 joints: 脚+手腕)")
+            
+            if 'pa-mpjpe' in metric:
+                pa_mpjpe = keypoint_mpjpe(pred_joints_end, gt_joints_end, mask=None, alignment='procrustes')
+                eval_results['PA-MPJPE_end'] = pa_mpjpe
         
         # ⭐ Left Hand MPJPE (15 joints, wrist-local)
         if len(pred_joints_left_hand) > 0 and len(gt_joints_left_hand) > 0:
@@ -452,6 +524,29 @@ class BedlamDualViewDataset(Dataset):
             print(f"\n📊 Evaluation Summary:")
             for key, value in eval_results.items():
                 print(f"   {key}: {value:.4f} mm")
+        
+        # ⭐ NEW: SMPLX Parameter Errors
+        if 'smplx-param-error' in metric:
+            param_errors = {}
+            for param_name in ['global_orient', 'body_pose', 'shape', 'left_hand_pose', 'right_hand_pose']:
+                if len(pred_params[param_name]) > 0 and len(gt_params[param_name]) > 0:
+                    pred_array = np.array(pred_params[param_name])
+                    gt_array = np.array(gt_params[param_name])
+                    
+                    # L1 error
+                    l1_error = np.mean(np.abs(pred_array - gt_array))
+                    param_errors[f'{param_name}_l1'] = l1_error
+                    eval_results[f'Param_{param_name}_L1'] = l1_error
+                    
+                    # L2 error (MPJPE-style)
+                    l2_error = np.sqrt(np.mean((pred_array - gt_array) ** 2))
+                    param_errors[f'{param_name}_l2'] = l2_error
+                    eval_results[f'Param_{param_name}_L2'] = l2_error
+            
+            if len(param_errors) > 0:
+                print(f"\n📐 SMPLX Parameter Errors:")
+                for key, value in param_errors.items():
+                    print(f"   {key}: {value:.6f}")
         
         # ⭐⭐⭐ 保存预测结果用于可视化 ⭐⭐⭐
         save_predictions = kwargs.get('save_predictions', False)
@@ -555,25 +650,37 @@ class BedlamDualViewDataset(Dataset):
             if idx < len(image_paths_list):
                 sample_data.update(image_paths_list[idx])
             
-            # Mo2cap2 joints
-            if idx < len(pred_mo2cap2) and len(pred_mo2cap2) > 0:
-                sample_data['pred_joints_mo2cap2'] = pred_mo2cap2[idx]
-                sample_data['gt_joints_mo2cap2'] = gt_mo2cap2[idx]
+            # Mo2cap2 joints - 添加边界检查
+            if isinstance(pred_mo2cap2, np.ndarray) and pred_mo2cap2.ndim > 0:
+                if idx < len(pred_mo2cap2):
+                    sample_data['pred_joints_mo2cap2'] = pred_mo2cap2[idx]
+            if isinstance(gt_mo2cap2, np.ndarray) and gt_mo2cap2.ndim > 0:
+                if idx < len(gt_mo2cap2):
+                    sample_data['gt_joints_mo2cap2'] = gt_mo2cap2[idx]
             
-            # Wholebody joints
-            if idx < len(pred_wholebody) and len(pred_wholebody) > 0:
-                sample_data['pred_joints_wholebody'] = pred_wholebody[idx]
-                sample_data['gt_joints_wholebody'] = gt_wholebody[idx]
+            # Wholebody joints - 添加边界检查
+            if isinstance(pred_wholebody, np.ndarray) and pred_wholebody.ndim > 0:
+                if idx < len(pred_wholebody):
+                    sample_data['pred_joints_wholebody'] = pred_wholebody[idx]
+            if isinstance(gt_wholebody, np.ndarray) and gt_wholebody.ndim > 0:
+                if idx < len(gt_wholebody):
+                    sample_data['gt_joints_wholebody'] = gt_wholebody[idx]
             
-            # ⭐ Left hand local joints
-            if idx < len(pred_left_hand) and len(pred_left_hand) > 0:
-                sample_data['pred_joints_left_hand'] = pred_left_hand[idx]
-                sample_data['gt_joints_left_hand'] = gt_left_hand[idx]
+            # ⭐ Left hand local joints - 添加边界检查
+            if isinstance(pred_left_hand, np.ndarray) and pred_left_hand.ndim > 0:
+                if idx < len(pred_left_hand):
+                    sample_data['pred_joints_left_hand'] = pred_left_hand[idx]
+            if isinstance(gt_left_hand, np.ndarray) and gt_left_hand.ndim > 0:
+                if idx < len(gt_left_hand):
+                    sample_data['gt_joints_left_hand'] = gt_left_hand[idx]
             
-            # ⭐ Right hand local joints
-            if idx < len(pred_right_hand) and len(pred_right_hand) > 0:
-                sample_data['pred_joints_right_hand'] = pred_right_hand[idx]
-                sample_data['gt_joints_right_hand'] = gt_right_hand[idx]
+            # ⭐ Right hand local joints - 添加边界检查
+            if isinstance(pred_right_hand, np.ndarray) and pred_right_hand.ndim > 0:
+                if idx < len(pred_right_hand):
+                    sample_data['pred_joints_right_hand'] = pred_right_hand[idx]
+            if isinstance(gt_right_hand, np.ndarray) and gt_right_hand.ndim > 0:
+                if idx < len(gt_right_hand):
+                    sample_data['gt_joints_right_hand'] = gt_right_hand[idx]
             
             # SMPLX参数（从outputs中提取）
             sample_counter = 0

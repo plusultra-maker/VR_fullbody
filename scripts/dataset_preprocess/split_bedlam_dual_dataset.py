@@ -2,8 +2,24 @@
 """
 BEDLAM Dual-View数据集分割脚本
 
-将完整的PKL文件按照baseline的分割方式进行分割
-使用baseline中ego image的序列分割作为参考，确保dual view的分割与baseline一致
+支持两种分割模式：
+1. 按照baseline分割：使用baseline的train/val.pkl作为参考，确保dual view与baseline对齐
+2. 直接按序列分割：按sequence随机分割，保持序列完整性
+
+用法：
+# 模式1：基于baseline分割
+python split_bedlam_dual_dataset.py \
+    --input_pkl data.pkl \
+    --baseline_train_pkl baseline_train.pkl \
+    --baseline_val_pkl baseline_val.pkl \
+    --output_dir output/
+
+# 模式2：直接按序列分割
+python split_bedlam_dual_dataset.py \
+    --input_pkl data.pkl \
+    --output_dir output/ \
+    --train_ratio 0.9 \
+    --seed 42
 """
 
 import os
@@ -70,6 +86,75 @@ def extract_train_sequences_from_baseline(baseline_train_pkl, baseline_val_pkl):
     return train_seqs, val_seqs
 
 
+def split_dual_view_by_sequences(input_pkl, train_ratio=0.9, seed=42):
+    """直接按序列分割dual view数据（不依赖baseline）
+    
+    Args:
+        input_pkl: dual view的完整PKL文件
+        train_ratio: 训练集比例
+        seed: 随机种子
+    
+    Returns:
+        train_list, val_list: 分割后的数据列表
+    """
+    print(f"\n📂 加载dual view数据: {input_pkl}")
+    with open(input_pkl, 'rb') as f:
+        data = pickle.load(f)
+    
+    data_list = data['data_list']
+    print(f"   Total samples: {len(data_list)}")
+    
+    # 按序列ID组织数据
+    print(f"\n🔍 分析数据集结构...")
+    sequences = defaultdict(list)
+    for idx, item in enumerate(data_list):
+        # 从pov_img_path提取序列ID
+        seq_id = parse_sequence_id(item['pov_img_path'])
+        sequences[seq_id].append(idx)
+    
+    print(f"   序列数: {len(sequences)}")
+    print(f"   平均每序列帧数: {len(data_list) / len(sequences):.1f}")
+    
+    # 统计每个序列的帧数
+    seq_frame_counts = {seq_id: len(indices) for seq_id, indices in sequences.items()}
+    print(f"   最小序列帧数: {min(seq_frame_counts.values())}")
+    print(f"   最大序列帧数: {max(seq_frame_counts.values())}")
+    
+    # 随机打乱序列ID
+    np.random.seed(seed)
+    seq_ids = list(sequences.keys())
+    np.random.shuffle(seq_ids)
+    
+    # 按比例分配序列
+    total_frames = len(data_list)
+    target_train_frames = int(total_frames * train_ratio)
+    
+    train_indices = []
+    val_indices = []
+    current_train_frames = 0
+    
+    for seq_id in seq_ids:
+        seq_indices = sequences[seq_id]
+        seq_frame_count = len(seq_indices)
+        
+        # 如果加入训练集后不超过目标，就加入训练集
+        if current_train_frames + seq_frame_count <= target_train_frames:
+            train_indices.extend(seq_indices)
+            current_train_frames += seq_frame_count
+        else:
+            val_indices.extend(seq_indices)
+    
+    print(f"\n📊 分割结果:")
+    print(f"   Train: {len(train_indices)} samples ({len(train_indices)/total_frames*100:.1f}%)")
+    print(f"   Val:   {len(val_indices)} samples ({len(val_indices)/total_frames*100:.1f}%)")
+    
+    # 提取对应的数据
+    train_list = [data_list[i] for i in train_indices]
+    val_list = [data_list[i] for i in val_indices]
+    
+    return train_list, val_list
+
+
 def split_dual_view_by_baseline(input_pkl, train_seqs, val_seqs):
     """按照baseline的序列分割来分割dual view数据
     
@@ -111,6 +196,49 @@ def split_dual_view_by_baseline(input_pkl, train_seqs, val_seqs):
         print(f"   ⚠️  Unmatched: {unmatched} samples")
     
     return train_list, val_list
+
+
+def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42):
+    """
+    直接按序列分割dual view数据集（不依赖baseline）
+    
+    Args:
+        input_pkl: dual view的完整PKL文件
+        output_dir: 输出目录
+        train_ratio: 训练集比例
+        seed: 随机种子
+    """
+    print("=" * 80)
+    print("🔀 BEDLAM Dual-View数据集分割（按序列随机分割）")
+    print("=" * 80)
+    
+    # 按序列分割
+    train_list, val_list = split_dual_view_by_sequences(
+        input_pkl, train_ratio, seed
+    )
+    
+    # 保存
+    os.makedirs(output_dir, exist_ok=True)
+    
+    train_path = os.path.join(output_dir, 'train.pkl')
+    val_path = os.path.join(output_dir, 'val.pkl')
+    
+    train_data = {'data_list': train_list}
+    val_data = {'data_list': val_list}
+    
+    print(f"\n💾 保存分割结果...")
+    
+    with open(train_path, 'wb') as f:
+        pickle.dump(train_data, f)
+    print(f"   ✅ Train: {train_path} ({os.path.getsize(train_path) / 1024 / 1024:.2f} MB)")
+    
+    with open(val_path, 'wb') as f:
+        pickle.dump(val_data, f)
+    print(f"   ✅ Val:   {val_path} ({os.path.getsize(val_path) / 1024 / 1024:.2f} MB)")
+    
+    print("\n" + "=" * 80)
+    print("✅ 数据集分割完成！")
+    print("=" * 80)
 
 
 def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, output_dir):
@@ -162,24 +290,69 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Split BEDLAM dual-view dataset according to baseline')
+    parser = argparse.ArgumentParser(
+        description='Split BEDLAM dual-view dataset',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # 模式1：基于baseline分割（对齐baseline的train/val）
+  python split_bedlam_dual_dataset.py \\
+      --input_pkl data.pkl \\
+      --baseline_train_pkl baseline/train.pkl \\
+      --baseline_val_pkl baseline/val.pkl \\
+      --output_dir output/
+
+  # 模式2：直接按序列分割
+  python split_bedlam_dual_dataset.py \\
+      --input_pkl data.pkl \\
+      --output_dir output/ \\
+      --train_ratio 0.9 \\
+      --seed 42
+        """
+    )
     parser.add_argument('--input_pkl', type=str, required=True,
                         help='Input dual-view PKL file (all data)')
-    parser.add_argument('--baseline_train_pkl', type=str, required=True,
-                        help='Baseline train.pkl for reference splitting')
-    parser.add_argument('--baseline_val_pkl', type=str, required=True,
-                        help='Baseline val.pkl for reference splitting')
     parser.add_argument('--output_dir', type=str, required=True,
                         help='Output directory for split files')
     
+    # 可选参数（用于baseline模式）
+    parser.add_argument('--baseline_train_pkl', type=str, default=None,
+                        help='Baseline train.pkl for reference splitting (optional)')
+    parser.add_argument('--baseline_val_pkl', type=str, default=None,
+                        help='Baseline val.pkl for reference splitting (optional)')
+    
+    # 可选参数（用于直接分割模式）
+    parser.add_argument('--train_ratio', type=float, default=0.9,
+                        help='Training set ratio for direct split (default: 0.9)')
+    parser.add_argument('--seed', type=int, default=42,
+                        help='Random seed for direct split (default: 42)')
+    
     args = parser.parse_args()
     
-    split_dataset_by_baseline(
-        args.input_pkl,
-        args.baseline_train_pkl,
-        args.baseline_val_pkl,
-        args.output_dir
-    )
+    # 判断使用哪种模式
+    if args.baseline_train_pkl and args.baseline_val_pkl:
+        # 模式1：基于baseline分割
+        print("\n🎯 使用模式1：基于baseline分割\n")
+        split_dataset_by_baseline(
+            args.input_pkl,
+            args.baseline_train_pkl,
+            args.baseline_val_pkl,
+            args.output_dir
+        )
+    else:
+        # 模式2：直接按序列分割
+        if args.baseline_train_pkl or args.baseline_val_pkl:
+            print("\n⚠️  警告：需要同时提供--baseline_train_pkl和--baseline_val_pkl")
+            print("    将使用模式2：直接按序列分割\n")
+        else:
+            print("\n🎯 使用模式2：直接按序列分割\n")
+        
+        split_dataset_by_sequences(
+            args.input_pkl,
+            args.output_dir,
+            args.train_ratio,
+            args.seed
+        )
 
 
 if __name__ == '__main__':
