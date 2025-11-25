@@ -11,3 +11,5 @@ from .ego_transform import *
 from .ego_hand_transform import *
 from .ego_hand_crop_transform import *
 from .diffusion_pipeline import *
+from .hand_transforms import *  # New hand transforms for dual view
+

@@ -171,6 +171,13 @@ class BedlamDualViewDataset(Dataset):
         else:
             result['has_smplx'] = False
         
+        # ⭐ 6D连续旋转表示（用于训练loss）
+        if 'global_orient_6d' in data:
+            result['global_orient_6d'] = data['global_orient_6d']  # (6,) 6D连续表示
+        
+        if 'body_pose_6d' in data:
+            result['body_pose_6d'] = data['body_pose_6d']  # (126,) 21个关节 * 6维
+        
         # 3D关节（用于评估）
         # 根据joint_type选择关节格式
         joint_type = self.ann_info.get('joint_type', 'mo2cap2')

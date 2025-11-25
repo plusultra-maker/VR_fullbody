@@ -20,9 +20,9 @@ python /home/boyang_intern/VR_fullbody/scripts/dataset_preprocess/preprocess_bed
   --third_img_dir /home/boyang_intern/images/highbmi_5000/highbmi_image_3rd \
   --smplx_dir /home/boyang_intern/images/highbmi_5000/highbmi_image_gt_npz \
   --smplx_model_dir /home/boyang_intern/VR_fullbody/human_models \
-  --read_from_pkl /home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/bedlam_dual_highbmi_full.pkl \
+  --read_from_pkl /home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/bedlam_dual_highbmi_full_with_global.pkl \
   --csv_path /home/boyang_intern/images/highbmi_5000/be_seq_highbmi.csv \
-  --output_pkl /home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/bedlam_dual_highbmi_full_with_global.pkl \
+  --output_pkl /home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations/bedlam_dual_highbmi_full_global_hand_fixed_6D.pkl \
   --det_config /home/boyang_intern/VR_fullbody/pretrained_models/mmdet/mmdet_faster_rcnn_r50_fpn_coco.py \
   --det_checkpoint /home/boyang_intern/VR_fullbody/pretrained_models/mmdet/faster_rcnn_r50_fpn_1x_coco_20200130-047c8118.pth \
   --batch_size 8 \

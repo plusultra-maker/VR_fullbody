@@ -11,6 +11,7 @@ from .mocap_studio_hand_dataset import MocapStudioHandDataset
 from .mo2cap2_test_dataset import Mo2Cap2TestDataset
 from .my_bedlam_ego_dataset import MyBedlamEgoDataset  # BEDLAM单视角数据集
 from .bedlam_dual_view_dataset import BedlamDualViewDataset  # BEDLAM双视角数据集
+from .bedlam_dual_view_hand_dataset import BedlamDualViewHandDataset  # BEDLAM双视角+手部数据集
 
 __all__ = [
     'RenderpeopleMixamoDataset', 'MocapStudioDataset', 'SyntheticSMPLDataset', 'EgoMixDataset',
@@ -18,4 +19,5 @@ __all__ = [
     'EgoPWFinetuneDataset', 'MocapStudioHandDataset', 'Mo2Cap2TestDataset',
     'MyBedlamEgoDataset',  # BEDLAM单视角
     'BedlamDualViewDataset',  # BEDLAM双视角
+    'BedlamDualViewHandDataset',  # BEDLAM双视角+手部
 ]

@@ -56,7 +56,7 @@ def load_smplx_model(smplx_model_dir, gender='neutral', device='cuda'):
         num_expression_coeffs=10,
         ext='npz',
         use_pca=False,
-        flat_hand_mean=False,
+        flat_hand_mean=True,
         use_hands=True,
         use_face=True,
     ).to(device)

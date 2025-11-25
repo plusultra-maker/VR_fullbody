@@ -168,13 +168,14 @@ model = dict(
     ),
     
     # Task Tokens配置 - 明确定义各类token数量
-    # ⭐⭐⭐ 修改：body_pose_tokens从18减少到1，避免维度过高导致训练崩溃 ⭐⭐⭐
+    # ⭐⭐⭐ 新架构：每个参数类型都有独立的task token ⭐⭐⭐
     task_tokens_cfg=dict(
         num_shape_tokens=1,           # Shape参数 (betas: 10 dims)
-        num_body_pose_tokens=1,       # Body pose参数 (body_pose: 63) - 简化为1个token
+        num_global_orient_tokens=1,   # ⭐ 新增：Global orient专属token (global_orient: 3 dims)
+        num_body_pose_tokens=1,       # Body pose参数 (body_pose: 63)
         num_left_hand_tokens=1,       # Left hand参数 (left_hand_pose: 45 dims)
         num_right_hand_tokens=1,      # Right hand参数 (right_hand_pose: 45 dims)
-        # Total: 1 + 1 + 1 + 1 = 4 task tokens
+        # Total: 1 + 1 + 1 + 1 + 1 = 5 task tokens
     ),
     
     # 3rd Stream: ViT with task tokens
@@ -190,7 +191,7 @@ model = dict(
         mlp_ratio=4,
         qkv_bias=True,
         drop_path_rate=0.3,
-        num_task_tokens=4,  # 从task_tokens_cfg计算: 1+1+1+1=4
+        num_task_tokens=5,  # 从task_tokens_cfg计算: 1+1+1+1+1=5
     ),
     
     # Cross-View Fusion: 3-layer Transformer
@@ -205,15 +206,16 @@ model = dict(
         use_view_embedding=True,  # ⭐ 启用视角特定位置编码（默认开启）
     ),
     
-    # SMPLX Regression Head (BodyRotationNetV2 - 4 heads架构)
+    # SMPLX Regression Head (BodyRotationNetV2 - 新架构)
     smplx_head=dict(
         type='BodyRotationNetV2',
         feat_dim=768,          # Task token dimension from ViT
-        hidden_dim=512,        # Hidden layer dimension
+        hidden_dim=512,        # Shared MLP hidden dimension
         
         # Task tokens配置 - 从上面的task_tokens_cfg传入
         num_shape_tokens=1,
-        num_body_pose_tokens=1,  # 修改为1
+        num_global_orient_tokens=1,  # ⭐ 新增
+        num_body_pose_tokens=1,
         num_left_hand_tokens=1,
         num_right_hand_tokens=1,
         
@@ -225,7 +227,7 @@ model = dict(
         # ⭐⭐⭐ Loss权重配置 - 可在config中调整！⭐⭐⭐
         # SMPLX参数loss权重
         # ⚠️ 修复梯度爆炸：降低global_orient权重，避免其梯度淹没其他参数
-        loss_weight_root_pose=0.1,      # Root orientation (global_orient: 3 dims) - 降低！
+        loss_weight_root_pose=0.2,      # Root orientation (global_orient: 3 dims) - 降低！
         loss_weight_body_pose=1.0,      # Body joint rotations (body_pose: 63 dims)
         loss_weight_shape=0.1,          # Shape parameters (betas: 10 dims)
         loss_weight_left_hand=1.0,      # Left hand pose (left_hand_pose: 45 dims)
@@ -235,7 +237,7 @@ model = dict(
         # ⭐ 3D Joint Loss Weights（新方案：拆分为body+hand）
         # ⚠️ 降低权重避免通过FK梯度回传导致global_orient梯度爆炸
         loss_weight_joint_mo2cap2=0.0,     # Mo2Cap2 15关节（用于baseline对比，不参与训练）
-        loss_weight_joint_body=1,        # ⭐ Body 25关节 MPJPE loss - 降低！
+        loss_weight_joint_body=1.0,        # ⭐ Body 25关节 MPJPE loss - 降低！
         loss_weight_joint_left_hand=1.0,   # ⭐ 左手15关节 local MPJPE loss
         loss_weight_joint_right_hand=1.0,  # ⭐ 右手15关节 local MPJPE loss
         loss_weight_joint_end=1.0,         # ⭐⭐⭐ 末端关节（脚和手腕）MPJPE loss - 降低！

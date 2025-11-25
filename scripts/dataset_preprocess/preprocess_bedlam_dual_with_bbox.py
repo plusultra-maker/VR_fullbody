@@ -10,12 +10,14 @@ BEDLAM Dual-View数据预处理脚本（含Bbox预计算）
 5. 使用MMDetection预计算3rd view图片的bbox
 6. 对bbox进行SMPLer-X风格处理（sanitize + aspect ratio + padding）
 7. 生成包含双视角路径和bbox的PKL文件
+8. 计算6D连续旋转表示（用于训练时更稳定的旋转预测）
 
 新增功能：
 - 使用Faster R-CNN检测3rd view图片中的人物bbox
 - 应用SMPLer-X的bbox处理流程
 - 支持bbox质量评估和可视化
 - 自动处理检测失败的情况
+- 提供6D连续旋转表示，避免轴角表示的不连续性问题
 
 输出PKL格式：
 {
@@ -32,11 +34,20 @@ BEDLAM Dual-View数据预处理脚本（含Bbox预计算）
             'left_hand_local_joints': (15, 3),  # 左手关节 (25-39)，以left_wrist为原点 ⭐
             'right_hand_local_joints': (15, 3),  # 右手关节 (40-54)，以right_wrist为原点 ⭐
             'wholebody_local_joints': (55, 3),  # Wholebody (55个关节: 25身体+15左手+15右手，以pelvis为原点，已弃用)
-            'smplx_params': {...}
+            'smplx_params': {...},
+            'global_orient_6d': (6,),  # ⭐ global_orient的6D连续旋转表示
+            'body_pose_6d': (126,),    # ⭐ body_pose的6D连续旋转表示（21个关节*6维）
         },
         ...
     ]
 }
+
+6D连续旋转表示说明：
+- 轴角表示在旋转角接近±π时存在不连续性问题，导致训练不稳定
+- 6D连续表示使用旋转矩阵的前两列（共6个参数）
+- 恢复旋转矩阵时，通过Gram-Schmidt正交化从6D表示重建完整的3x3旋转矩阵
+- 优点：连续、无奇异点、训练更稳定
+- 参考论文：Zhou et al. "On the Continuity of Rotation Representations in Neural Networks" (CVPR 2019)
 """
 
 import os
@@ -50,6 +61,7 @@ from tqdm import tqdm
 import argparse
 from pathlib import Path
 from collections import defaultdict
+from scipy.spatial.transform import Rotation as R
 
 # Add project root to path
 project_root = Path(__file__).parent.parent.parent
@@ -176,6 +188,80 @@ def assess_bbox_quality(bbox, img_shape, min_size=50, max_size_ratio=0.9):
     center_score = 1.0 - (center_x_ratio + center_y_ratio) / 2 * 0.3
     
     return max(0.0, min(1.0, center_score))
+
+
+# ============================================================================
+# 6D连续旋转表示转换工具
+# ============================================================================
+
+def axis_angle_to_rotation_matrix(axis_angle):
+    """
+    将轴角表示转换为旋转矩阵
+    
+    Args:
+        axis_angle: (3,) numpy array，轴角表示
+    
+    Returns:
+        rotation_matrix: (3, 3) numpy array，旋转矩阵
+    """
+    from scipy.spatial.transform import Rotation as R
+    return R.from_rotvec(axis_angle).as_matrix()
+
+
+def rotation_matrix_to_6d(rotation_matrix):
+    """
+    将旋转矩阵转换为6D连续表示
+    
+    6D连续表示使用旋转矩阵的前两列（共6个参数），这样可以避免轴角表示的不连续性问题。
+    在使用时，可以通过Gram-Schmidt正交化从这6个参数恢复完整的旋转矩阵。
+    
+    Args:
+        rotation_matrix: (3, 3) numpy array，旋转矩阵
+    
+    Returns:
+        rot_6d: (6,) numpy array，6D连续表示 [col1_x, col1_y, col1_z, col2_x, col2_y, col2_z]
+    """
+    # 取旋转矩阵的前两列
+    col1 = rotation_matrix[:, 0]  # (3,)
+    col2 = rotation_matrix[:, 1]  # (3,)
+    rot_6d = np.concatenate([col1, col2], axis=0)  # (6,)
+    return rot_6d
+
+
+def axis_angle_to_6d(axis_angle):
+    """
+    将轴角表示转换为6D连续表示
+    
+    Args:
+        axis_angle: (3,) numpy array，轴角表示
+    
+    Returns:
+        rot_6d: (6,) numpy array，6D连续表示
+    """
+    rotation_matrix = axis_angle_to_rotation_matrix(axis_angle)
+    return rotation_matrix_to_6d(rotation_matrix)
+
+
+def convert_body_pose_to_6d(body_pose_axis_angle):
+    """
+    将body_pose从轴角表示转换为6D连续表示
+    
+    Args:
+        body_pose_axis_angle: (63,) numpy array，21个关节的轴角表示（每个关节3维）
+    
+    Returns:
+        body_pose_6d: (126,) numpy array，21个关节的6D连续表示（每个关节6维）
+    """
+    body_pose_6d_list = []
+    
+    # 21个关节，每个关节3维轴角
+    for i in range(21):
+        axis_angle = body_pose_axis_angle[i*3:(i+1)*3]  # (3,)
+        rot_6d = axis_angle_to_6d(axis_angle)  # (6,)
+        body_pose_6d_list.append(rot_6d)
+    
+    body_pose_6d = np.concatenate(body_pose_6d_list, axis=0)  # (126,)
+    return body_pose_6d
 
 
 # ============================================================================
@@ -507,7 +593,7 @@ def load_smplx_model(smplx_model_dir, gender='neutral', device='cuda'):
         num_expression_coeffs=10,
         ext='npz',
         use_pca=False,
-        flat_hand_mean=False,
+        flat_hand_mean=True,
         use_hands=True,
         use_face=True,
     ).to(device)
@@ -523,16 +609,22 @@ def smplx_forward(smplx_model, smplx_params, device='cuda'):
     
     修改历史：
     - 之前版本：强制 global_orient=0 以对齐训练时的FK（仅用于局部坐标）
-    - 当前版本：使用完整的 global_orient，包括：
-      * 第0维和第2维：从NPZ数据直接获取
-      * 第1维（Y轴旋转/Yaw）：从CSV的Yaw角度转换而来
+    - 当前版本：使用完整的 global_orient，通过旋转矩阵正确叠加：
+      1. 从NPZ获取原始global_orient（轴角表示）
+      2. 从CSV获取Yaw旋转角度（Y轴旋转）
+      3. 将两者都转换为旋转矩阵
+      4. 进行矩阵乘法：R_combined = R_yaw * R_original
+      5. 转换回轴角表示
     
     这样GT和预测的3D joints都在全局坐标系中，包含真实的全局旋转。
+    
+    ⚠️ 重要：global_orient是轴角表示（axis-angle），不能直接修改单个维度！
+    必须通过旋转矩阵进行正确的旋转叠加。
     
     Args:
         smplx_model: SMPLX模型
         smplx_params: dict包含 body_pose, betas, global_orient, transl, hand_pose等
-                     注意：global_orient应已经包含正确的Yaw旋转（第1维）
+                     注意：global_orient应已经通过旋转矩阵正确叠加了Yaw旋转
         device: 'cuda' or 'cpu'
     
     Returns:
@@ -1072,8 +1164,13 @@ def process_dual_view_data_with_bbox(
     - 所有关节位置（joint pos GT）都会重新计算，确保一致性
     
     ⭐ 支持global_orient修正：
-    - 如果提供 yaw_map，则使用CSV中的Yaw角度修正global_orient第1维（Y轴旋转）
-    - global_orient[0,2]维从NPZ获取，第1维 = NPZ值 + CSV_Yaw转换值
+    - 如果提供 yaw_map，则使用CSV中的Yaw角度修正global_orient
+    - 修正方法：
+      1. 将NPZ的global_orient（轴角）转换为旋转矩阵 R_original
+      2. 将CSV的Yaw角度转换为旋转矩阵 R_yaw（绕Y轴）
+      3. 矩阵相乘：R_combined = R_yaw * R_original
+      4. 转换回轴角表示
+    - ⚠️ 注意：不能直接修改轴角的单个维度！
     
     Args:
         paired_images: 配对的图片列表
@@ -1238,25 +1335,34 @@ def process_dual_view_data_with_bbox(
         poses_frame = seq_data['poses'][frame_id].astype(np.float32)
         
         # ⭐ 构建global_orient：结合NPZ数据和CSV的Yaw旋转
-        # 1. 从NPZ获取原始global_orient (3,)
+        # 1. 从NPZ获取原始global_orient (3,) - 轴角表示
         global_orient_npz = seq_data['global_ori'][frame_id].astype(np.float32)  # shape: (3,)
         
-        # 2. 如果有yaw_map，修正第1维（Y轴旋转）
+        # 2. 如果有yaw_map，修正global_orient（正确的旋转叠加方法）
         # ⚠️ 注意：seq_num是'000000'，yaw_map的key是'seq_000000'
         seq_key = f"seq_{seq_num}"  # 添加前缀
         if yaw_map and seq_key in yaw_map:
             yaw_degrees = yaw_map[seq_key]
             yaw_offset_rad = convert_yaw_to_global_orient_y(yaw_degrees)
             
-            # 叠加Yaw偏移到第1维
-            global_orient_corrected = global_orient_npz.copy()
-            global_orient_corrected[1] = global_orient_npz[1] + yaw_offset_rad
+            # ✅ 正确方法：通过旋转矩阵叠加
+            # global_orient是轴角表示（axis-angle），不能直接修改单个维度
+            # 必须转换为旋转矩阵，进行矩阵乘法，再转回轴角
             
-            # 归一化第1维到 [-pi, pi]
-            global_orient_corrected[1] = np.arctan2(
-                np.sin(global_orient_corrected[1]), 
-                np.cos(global_orient_corrected[1])
-            )
+            # Step 1: 将原始global_orient（轴角）转换为旋转矩阵
+            from scipy.spatial.transform import Rotation as R
+            R_original = R.from_rotvec(global_orient_npz)  # 轴角 -> Rotation对象
+            
+            # Step 2: 构建Yaw旋转矩阵（绕Y轴旋转）
+            R_yaw = R.from_rotvec([0, yaw_offset_rad, 0])  # Y轴旋转
+            
+            # Step 3: 旋转矩阵相乘（先应用原始旋转，再应用Yaw旋转）
+            # 注意：旋转顺序很重要！这里是 R_yaw * R_original
+            R_combined = R_yaw * R_original
+            
+            # Step 4: 转换回轴角表示
+            global_orient_corrected = R_combined.as_rotvec().astype(np.float32)
+            
         else:
             # 没有Yaw信息，使用原始值
             global_orient_corrected = global_orient_npz
@@ -1274,6 +1380,11 @@ def process_dual_view_data_with_bbox(
             'left_hand_pose': poses_frame[75:120],   # (45,) 左手PCA - 修复ring finger！
             'right_hand_pose': poses_frame[120:165], # (45,) 右手PCA - 修复ring finger！
         }
+        
+        # ⭐ 计算6D连续旋转表示（用于训练时更稳定的旋转预测）
+        # 将轴角表示转换为6D连续表示，避免轴角在±π附近的不连续性
+        global_orient_6d = axis_angle_to_6d(global_orient_corrected)  # (3,) -> (6,)
+        body_pose_6d = convert_body_pose_to_6d(poses_frame[3:66])     # (63,) -> (126,)
         
         # SMPLX前向传播获取3D关节
         try:
@@ -1418,6 +1529,10 @@ def process_dual_view_data_with_bbox(
             'wholebody_local_joints': wholebody_joints.astype(np.float32),  # (55, 3) 全身，以pelvis为原点（已弃用）
             
             'smplx_params': smplx_params,
+            
+            # ⭐ 6D连续旋转表示（用于训练时更稳定的旋转预测）
+            'global_orient_6d': global_orient_6d.astype(np.float32),  # (6,) global_orient的6D连续表示
+            'body_pose_6d': body_pose_6d.astype(np.float32),          # (126,) body_pose的6D连续表示（21个关节*6维）
         }
         
         data_list.append(data_item)

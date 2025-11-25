@@ -8,6 +8,7 @@ Body Rotation Network V2 for SMPLX Parameter Regression (4 Heads架构)
 3. 所有loss权重可配置
 4. 完整的SMPLX FK一致性
 5. 双3D joint loss支持
+6. ⭐ 6D连续旋转表示（更稳定的训练）
 
 Reference: SMPLer-X (https://github.com/caizhongang/SMPLer-X)
 """
@@ -18,6 +19,11 @@ from mmcv.runner.base_module import BaseModule
 
 from ..builder import HEADS
 from mmpose.utils.smplx_utils import SMPLXForwardKinematics, compute_mpjpe
+from mmpose.utils.rotation_conversions import (
+    rotation_6d_to_axis_angle,
+    batch_rotation_6d_to_axis_angle,
+    rotation_6d_loss
+)
 
 
 def make_linear_layers(feat_dims, relu_final=True, use_bn=False):
@@ -52,25 +58,37 @@ def make_linear_layers(feat_dims, relu_final=True, use_bn=False):
 @HEADS.register_module()
 class BodyRotationNetV2(BaseModule):
     """
-    Body Rotation Network V2 for SMPLX Parameter Regression (3 Heads架构)
+    Body Rotation Network V2 for SMPLX Parameter Regression (新架构)
     
-    ⭐⭐⭐ 重要修改：不预测root_pose和translation ⭐⭐⭐
-    - 只预测body pose, hand poses, shape
-    - FK时使用global_orient=0（与preprocessing完全一致）
-    - 这确保预测的3D joints与GT在同一坐标系
+    ⭐⭐⭐ 新架构：Shared MLP + 轻量化Task-Specific Heads ⭐⭐⭐
     
-    将fused task tokens分为3类，每类对应一个独立的regression head：
-    1. Shape Head: shape_tokens → betas (10 dims)
-    2. Body Pose Head: body_pose_tokens → body_pose (63) [不再预测root_pose!]
-    3. Hand Heads: hand_tokens → left_hand_pose (45) + right_hand_pose (45)
+    参考论文设计：
+    "use a shared MLP with two hidden layers of 512 units to process the tokens, 
+     followed by task-specific linear heads to regress the SMPL-X parameters"
+    
+    架构：
+    1. **Shared MLP**: 所有task tokens先通过共享的2层MLP（768→512→512）
+    2. **Task-Specific Heads**: 轻量化的线性头
+       - Shape Head: 512 → 10 (单层线性)
+       - Global Orient Head: 512 → 32 → 3 (32维hidden缓解压缩率)
+       - Body Pose Head: 512 → 63 (单层线性)
+       - Left Hand Head: 512 → 45 (单层线性)
+       - Right Hand Head: 512 → 45 (单层线性)
+    
+    优势：
+    - 每个参数类型有独立的task token，避免梯度竞争
+    - Shared MLP提取通用特征，减少参数量
+    - 轻量化heads降低过拟合风险
+    - Global orient有dedicated token + 小hidden layer，避免极端压缩
     
     Args:
         feat_dim (int): Task token特征维度. Default: 768
-        hidden_dim (int): 隐藏层维度. Default: 512
+        hidden_dim (int): Shared MLP隐藏层维度. Default: 512
         
-        # Task tokens配置
+        # Task tokens配置（每个参数类型独立token）
         num_shape_tokens (int): Shape tokens数量. Default: 1
-        num_body_pose_tokens (int): Body pose tokens数量. Default: 18
+        num_global_orient_tokens (int): Global orient tokens数量. Default: 1 ⭐ 新增
+        num_body_pose_tokens (int): Body pose tokens数量. Default: 1
         num_left_hand_tokens (int): Left hand tokens数量. Default: 1
         num_right_hand_tokens (int): Right hand tokens数量. Default: 1
         
@@ -79,22 +97,23 @@ class BodyRotationNetV2(BaseModule):
         use_3d_joint_loss (bool): 是否使用3D joint loss. Default: True
         dropout (float): Dropout比例. Default: 0.1
         
-        # Loss权重配置 [root_pose已移除]
+        # Loss权重配置
+        loss_weight_global_orient (float): Global orient loss权重. Default: 0.0
         loss_weight_body_pose (float): Body pose loss权重. Default: 1.0
         loss_weight_shape (float): Shape loss权重. Default: 0.1
         loss_weight_left_hand (float): Left hand loss权重. Default: 1.0
         loss_weight_right_hand (float): Right hand loss权重. Default: 1.0
-        loss_weight_joint_mo2cap2 (float): Mo2cap2 joint loss权重. Default: 1.0
-        loss_weight_joint_wholebody (float): Wholebody joint loss权重. Default: 1.0
+        loss_weight_joint_* (float): 各类3D joint loss权重
     """
     
     def __init__(self,
                  feat_dim=768,
                  hidden_dim=512,
                  
-                 # Task tokens配置
+                 # Task tokens配置（每个参数独立token）
                  num_shape_tokens=1,
-                 num_body_pose_tokens=18,
+                 num_global_orient_tokens=1,  # ⭐ 新增
+                 num_body_pose_tokens=1,
                  num_left_hand_tokens=1,
                  num_right_hand_tokens=1,
                  
@@ -126,8 +145,9 @@ class BodyRotationNetV2(BaseModule):
         self.feat_dim = feat_dim
         self.hidden_dim = hidden_dim
         
-        # Task tokens配置
+        # Task tokens配置（每个参数独立token）
         self.num_shape_tokens = num_shape_tokens
+        self.num_global_orient_tokens = num_global_orient_tokens  # ⭐ 新增
         self.num_body_pose_tokens = num_body_pose_tokens
         self.num_left_hand_tokens = num_left_hand_tokens
         self.num_right_hand_tokens = num_right_hand_tokens
@@ -148,65 +168,61 @@ class BodyRotationNetV2(BaseModule):
         
         self.use_3d_joint_loss = use_3d_joint_loss
         
-                # ============ Head 1: Shape Head ============
-        # Input: (B, num_shape_tokens, feat_dim) → flatten → (B, num_shape_tokens * feat_dim)
-        # Output: (B, 10) betas
-        self.shape_head = nn.Sequential(
+        # ============================================================================
+        # ⭐⭐⭐ 新架构：Shared MLP + Lightweight Task-Specific Heads ⭐⭐⭐
+        # ============================================================================
+        # 架构原理：
+        #   1. 每个参数有独立的task token（不再共享）
+        #   2. 所有tokens通过同一个shared MLP提取共享特征
+        #   3. 轻量化的task-specific heads进行最终回归
+        # 
+        # 优势：
+        #   - 避免gradient competition（每个参数独立token）
+        #   - 降低压缩率（shared MLP提供512维特征空间）
+        #   - 参数量更少（shared processing + 单层heads）
+        # ============================================================================
+        
+        # ============ Shared MLP (处理所有task tokens) ============
+        # Input: (B, feat_dim) - 单个token的特征
+        # Output: (B, hidden_dim) - 共享的高级特征
+        # 作用：提取所有task共享的高级表征，减少参数量
+        self.shared_mlp = nn.Sequential(
+            nn.Linear(feat_dim, hidden_dim),
+            nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            make_linear_layers(
-                [num_shape_tokens * feat_dim, hidden_dim, 10],
-                relu_final=False
-            )
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
         )
         
-        # ============ Head 2: Global Orient Head ============
-        # ⭐ 新增：预测global_orient (3 dims)，与body_pose共享body task token
-        # Input: (B, num_body_pose_tokens, feat_dim) → flatten
-        # Output: (B, 3) global_orient
-        # ⚠️ 使用更小的hidden_dim避免过度压缩（768→64->3）
+        # ============ Task-Specific Heads (轻量化) ============
+        
+        # Head 1: Shape Head (单层线性)
+        # Input: (B, hidden_dim) → Output: (B, 10)
+        self.shape_head = nn.Linear(hidden_dim, 10)
+        
+        # Head 2: Global Orient Head (⭐ 修改为输出6D连续表示)
+        # Input: (B, hidden_dim) → 32 → Output: (B, 6)
+        # 6D连续表示更稳定，避免轴角的不连续性问题
         self.global_orient_head = nn.Sequential(
+            nn.Linear(hidden_dim, 32),
+            nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            make_linear_layers(
-                [num_body_pose_tokens * feat_dim, 64, 3],  # 512变为64
-                relu_final=False
-            )
+            nn.Linear(32, 6)  # ⭐ 输出6维（旋转矩阵的前两列）
         )
         
-        # ============ Head 3: Body Pose Head ============
-        # ⭐⭐⭐ 简化版本：与其他heads一致的架构 ⭐⭐⭐
-        # 修改原因：18个tokens导致维度过高 (13824 dims)，训练容易崩溃
-        # 新架构：1个token → 直接MLP，与shape/hand heads一致
-        # Input: (B, num_body_pose_tokens, feat_dim) → flatten → (B, num_body_pose_tokens * feat_dim)
-        # Output: (B, 63) body_pose only
-        self.body_pose_head = nn.Sequential(
-            nn.Dropout(dropout),
-            make_linear_layers(
-                [num_body_pose_tokens * feat_dim, hidden_dim, 63],
-                relu_final=False
-            )
-        )
+        # Head 3: Body Pose Head (⭐ 修改为输出6D连续表示)
+        # Input: (B, hidden_dim) → Output: (B, 126)
+        # 21个关节 * 6维 = 126维
+        self.body_pose_head = nn.Linear(hidden_dim, 126)  # ⭐ 21个关节的6D表示
         
-        # ============ Head 3: Left Hand Head ============
-        # Input: (B, num_left_hand_tokens, feat_dim) → flatten
-        # Output: (B, 45) left_hand_pose
-        self.left_hand_head = nn.Sequential(
-            nn.Dropout(dropout),
-            make_linear_layers(
-                [num_left_hand_tokens * feat_dim, hidden_dim, 45],
-                relu_final=False
-            )
-        )
+        # Head 4: Left Hand Head (单层线性，保持PCA参数不变)
+        # Input: (B, hidden_dim) → Output: (B, 45)
+        self.left_hand_head = nn.Linear(hidden_dim, 45)
         
-        # ============ Head 4: Right Hand Head ============
-        # Input: (B, num_right_hand_tokens, feat_dim) → flatten
-        # Output: (B, 45) right_hand_pose
-        self.right_hand_head = nn.Sequential(
-            nn.Dropout(dropout),
-            make_linear_layers(
-                [num_right_hand_tokens * feat_dim, hidden_dim, 45],
-                relu_final=False
-            )
-        )
+        # Head 5: Right Hand Head (单层线性，保持PCA参数不变)
+        # Input: (B, hidden_dim) → Output: (B, 45)
+        self.right_hand_head = nn.Linear(hidden_dim, 45)
         
         # ============ SMPLX Forward Kinematics (for 3D joint loss) ============
         self.smplx_fk = None
@@ -236,99 +252,105 @@ class BodyRotationNetV2(BaseModule):
         """
         Forward pass to regress SMPLX parameters from fused task tokens.
         
-        ⭐⭐⭐ 修改：恢复global_orient预测 ⭐⭐⭐
+        ⭐⭐⭐ 修改：输出6D连续旋转表示（更稳定的训练）⭐⭐⭐
         
         Args:
             fused_task_tokens (Tensor): Fused task tokens (B, N_total, feat_dim)
-                Token layout: [shape (1) | body_pose (1) | left_hand (1) | right_hand (1)]
+                Token layout: [shape (1) | global_orient (1) | body_pose (1) | left_hand (1) | right_hand (1)]
         
         Returns:
-            dict: Dictionary of SMPLX parameters [⭐ 恢复global_orient]
-                - 'global_orient': (B, 3) - Global orientation (Y-axis rotation主要)
-                - 'body_pose': (B, 63) - Body joint rotations
+            dict: Dictionary of SMPLX parameters
+                - 'global_orient_6d': (B, 6) - ⭐ Global orientation的6D连续表示
+                - 'global_orient': (B, 3) - Global orientation轴角（从6D转换而来，用于FK）
+                - 'body_pose_6d': (B, 126) - ⭐ Body joint rotations的6D连续表示（21个关节*6维）
+                - 'body_pose': (B, 63) - Body joint rotations轴角（从6D转换而来，用于FK）
                 - 'shape': (B, 10) - Shape parameters (betas)
-                - 'left_hand_pose': (B, 45) - Left hand pose
-                - 'right_hand_pose': (B, 45) - Right hand pose
+                - 'left_hand_pose': (B, 45) - Left hand pose (PCA参数)
+                - 'right_hand_pose': (B, 45) - Right hand pose (PCA参数)
         """
         batch_size = fused_task_tokens.shape[0]
         
-        # Split task tokens按照layout
+        # ============================================================================
+        # Split 5 independent task tokens
+        # Layout: [shape | global_orient | body_pose | left_hand | right_hand]
+        # ============================================================================
         start_idx = 0
         
         # 1. Shape tokens: [0:num_shape_tokens]
         shape_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_shape_tokens, :]
         start_idx += self.num_shape_tokens
         
-        # 2. Body pose tokens: [num_shape_tokens:num_shape_tokens+num_body_pose_tokens]
-        # ⭐ 这些tokens同时用于global_orient和body_pose预测
+        # 2. Global orient tokens: [num_shape_tokens:num_shape_tokens+num_global_orient_tokens]
+        global_orient_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_global_orient_tokens, :]
+        start_idx += self.num_global_orient_tokens
+        
+        # 3. Body pose tokens
         body_pose_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_body_pose_tokens, :]
         start_idx += self.num_body_pose_tokens
         
-        # 3. Left hand tokens
+        # 4. Left hand tokens
         left_hand_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_left_hand_tokens, :]
         start_idx += self.num_left_hand_tokens
         
-        # 4. Right hand tokens
+        # 5. Right hand tokens
         right_hand_tokens = fused_task_tokens[:, start_idx:start_idx+self.num_right_hand_tokens, :]
         
-        # ============ Regression Heads ============
-        # Head 1: Shape
-        shape_input = shape_tokens.view(batch_size, -1)  # (B, num_shape_tokens * feat_dim)
-        shape_param = self.shape_head(shape_input)  # (B, 10)
+        # ============================================================================
+        # Process through shared MLP + task-specific heads
+        # ============================================================================
         
-        # Head 2: Global Orient (⭐ 新增)
-        body_input = body_pose_tokens.view(batch_size, -1)  # (B, num_body_pose_tokens * feat_dim)
+        # Flatten tokens: (B, num_tokens, feat_dim) → (B, feat_dim)
+        # 注意：所有tokens都是单个token (num_tokens=1)，所以squeeze即可
+        shape_feat = shape_tokens.squeeze(1)  # (B, feat_dim)
+        global_orient_feat = global_orient_tokens.squeeze(1)  # (B, feat_dim)
+        body_pose_feat = body_pose_tokens.squeeze(1)  # (B, feat_dim)
+        left_hand_feat = left_hand_tokens.squeeze(1)  # (B, feat_dim)
+        right_hand_feat = right_hand_tokens.squeeze(1)  # (B, feat_dim)
         
-        global_orient_param = self.global_orient_head(body_input)  # (B, 3)
+        # Pass through shared MLP: (B, feat_dim) → (B, hidden_dim)
+        shape_shared = self.shared_mlp(shape_feat)
+        global_orient_shared = self.shared_mlp(global_orient_feat)
+        body_pose_shared = self.shared_mlp(body_pose_feat)
+        left_hand_shared = self.shared_mlp(left_hand_feat)
+        right_hand_shared = self.shared_mlp(right_hand_feat)
         
-        # ⚠️ 重要：限制global_orient的输出范围，避免梯度爆炸
-        # 使用tanh将输出限制在[-π, π]范围内
-        global_orient_param = torch.tanh(global_orient_param) * 3.14159
+        # Task-specific heads: (B, hidden_dim) → (B, output_dim)
+        shape_param = self.shape_head(shape_shared)  # (B, 10)
+        global_orient_6d = self.global_orient_head(global_orient_shared)  # ⭐ (B, 6) 6D表示
+        body_pose_6d = self.body_pose_head(body_pose_shared)  # ⭐ (B, 126) 6D表示
+        left_hand_param = self.left_hand_head(left_hand_shared)  # (B, 45)
+        right_hand_param = self.right_hand_head(right_hand_shared)  # (B, 45)
         
-        # Head 3: Body Pose (与global_orient共享body_input)
-        body_pose_param = self.body_pose_head(body_input)  # (B, 63)
+        # ============================================================================
+        # ⭐ 将6D连续表示转换为轴角表示（用于SMPLX FK）
+        # 注意：此转换保持梯度连续，因此3D joint loss可以反向传播到6D参数
+        # ============================================================================
+        # Global orient: (B, 6) -> (B, 3)
+        global_orient_axis = rotation_6d_to_axis_angle(global_orient_6d)
         
-        # ⚠️ 同样限制body_pose的输出范围
-        body_pose_param = torch.tanh(body_pose_param) * 3.14159
+        # Body pose: (B, 126) -> (B, 63)
+        # 21个关节，每个从6D (6维) 转换为轴角 (3维)
+        body_pose_axis = batch_rotation_6d_to_axis_angle(body_pose_6d)
         
-        # Head 4: Left Hand
-        left_hand_input = left_hand_tokens.view(batch_size, -1)
-        left_hand_param = self.left_hand_head(left_hand_input)  # (B, 45)
-        left_hand_param = torch.tanh(left_hand_param) * 3.14159  # 限制范围
-        
-        # Head 5: Right Hand
-        right_hand_input = right_hand_tokens.view(batch_size, -1)
-        right_hand_param = self.right_hand_head(right_hand_input)  # (B, 45)
-        right_hand_param = torch.tanh(right_hand_param) * 3.14159  # 限制范围
+        # Apply tanh clipping to limit hand pose range (防止梯度爆炸)
+        # 手部仍使用PCA参数，限制范围
+        left_hand_param = torch.tanh(left_hand_param) * 3.0
+        right_hand_param = torch.tanh(right_hand_param) * 3.0
         
         # Return dict
         return {
-            'global_orient': global_orient_param,  # ⭐ 新增
-            'body_pose': body_pose_param,
-            'shape': shape_param,
-            'left_hand_pose': left_hand_param,
-            'right_hand_pose': right_hand_param,
-        }
-        
-        # Head 2: Body Pose [简化版本，与其他heads一致]
-        body_input = body_pose_tokens.view(batch_size, -1)  # (B, num_body_pose_tokens * feat_dim)
-        body_pose = self.body_pose_head(body_input)  # (B, 63)
-        
-        # Head 3: Left Hand
-        left_hand_input = left_hand_tokens.view(batch_size, -1)  # (B, num_left_hand_tokens * feat_dim)
-        left_hand_pose = self.left_hand_head(left_hand_input)  # (B, 45)
-        
-        # Head 4: Right Hand
-        right_hand_input = right_hand_tokens.view(batch_size, -1)  # (B, num_right_hand_tokens * feat_dim)
-        right_hand_pose = self.right_hand_head(right_hand_input)  # (B, 45)
-        
-        # Return as dictionary [root_pose removed!]
-        return {
-            # 'root_pose': removed!
-            'body_pose': body_pose,        # (B, 63)
-            'shape': shape_param,          # (B, 10) - betas
-            'left_hand_pose': left_hand_pose,   # (B, 45)
-            'right_hand_pose': right_hand_pose,  # (B, 45)
+            # ⭐ 6D连续表示（用于计算loss）
+            'global_orient_6d': global_orient_6d,  # (B, 6)
+            'body_pose_6d': body_pose_6d,          # (B, 126)
+            
+            # 轴角表示（从6D转换而来，用于SMPLX FK）
+            'global_orient': global_orient_axis,    # (B, 3)
+            'body_pose': body_pose_axis,            # (B, 63)
+            
+            # 其他参数
+            'shape': shape_param,                   # (B, 10)
+            'left_hand_pose': left_hand_param,      # (B, 45)
+            'right_hand_pose': right_hand_param,    # (B, 45)
         }
     
     def get_loss(self, output, target, target_weight=None, 
@@ -354,8 +376,8 @@ class BodyRotationNetV2(BaseModule):
         
         Returns:
             dict: Dictionary of losses
-                - global_orient_loss: L1 loss for global orientation parameters
-                - body_pose_loss: L1 loss for body pose parameters
+                - global_orient_6d_loss: ⭐ MSE loss for global orientation 6D parameters
+                - body_pose_6d_loss: ⭐ MSE loss for body pose 6D parameters
                 - shape_loss: L1 loss for shape
                 - left_hand_pose_loss: L1 loss for left hand parameters
                 - right_hand_pose_loss: L1 loss for right hand parameters
@@ -368,16 +390,16 @@ class BodyRotationNetV2(BaseModule):
         """
         losses = {}
         
-        # ============ SMPLX Parameter Losses ============
-        # ⭐ Global Orient Loss (新增)
-        if 'global_orient' in output and 'global_orient' in target:
-            global_orient_loss = nn.functional.l1_loss(output['global_orient'], target['global_orient'])
-            losses['global_orient_loss'] = global_orient_loss * self.loss_weight_global_orient
+        # ============ SMPLX Parameter Losses（使用6D连续表示）============
+        # ⭐ Global Orient Loss（6D表示）
+        if 'global_orient_6d' in output and 'global_orient_6d' in target:
+            global_orient_loss = rotation_6d_loss(output['global_orient_6d'], target['global_orient_6d'])
+            losses['global_orient_6d_loss'] = global_orient_loss * self.loss_weight_global_orient
         
-        # 1. Body Pose Loss
-        if 'body_pose' in output and 'body_pose' in target:
-            body_pose_loss = nn.functional.l1_loss(output['body_pose'], target['body_pose'])
-            losses['body_pose_loss'] = body_pose_loss * self.loss_weight_body_pose
+        # ⭐ Body Pose Loss（6D表示）
+        if 'body_pose_6d' in output and 'body_pose_6d' in target:
+            body_pose_loss = rotation_6d_loss(output['body_pose_6d'], target['body_pose_6d'])
+            losses['body_pose_6d_loss'] = body_pose_loss * self.loss_weight_body_pose
         
         # 2. Shape Loss (betas)
         if 'shape' in output and 'shape' in target:

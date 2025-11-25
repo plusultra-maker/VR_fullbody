@@ -261,6 +261,21 @@ class DualViewPose(BasePose):
                         torch.from_numpy(j).float() if isinstance(j, np.ndarray) else j 
                         for j in wholebody_list
                     ]).to(pov_img.device)  # (B, 55, 3)
+                
+                # ⭐⭐⭐ 提取6D连续旋转表示GT ⭐⭐⭐
+                if 'global_orient_6d' in img_metas[0]:
+                    global_orient_6d_list = [meta['global_orient_6d'] for meta in img_metas]
+                    target['global_orient_6d'] = torch.stack([
+                        torch.from_numpy(g).float() if isinstance(g, np.ndarray) else g
+                        for g in global_orient_6d_list
+                    ]).to(pov_img.device)  # (B, 6)
+                
+                if 'body_pose_6d' in img_metas[0]:
+                    body_pose_6d_list = [meta['body_pose_6d'] for meta in img_metas]
+                    target['body_pose_6d'] = torch.stack([
+                        torch.from_numpy(b).float() if isinstance(b, np.ndarray) else b
+                        for b in body_pose_6d_list
+                    ]).to(pov_img.device)  # (B, 126)
             try:
                 # ⭐⭐⭐ 关键修复：正确处理DataContainer的嵌套list结构 ⭐⭐⭐
                 from mmcv.parallel import DataContainer

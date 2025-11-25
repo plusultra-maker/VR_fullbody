@@ -85,7 +85,7 @@ def load_smplx_model(smplx_model_dir, gender='neutral', device='cuda'):
         num_expression_coeffs=10,
         ext='npz',
         use_pca=False,  # 不使用PCA，因为你的数据已经是完整的pose
-        flat_hand_mean=False,  # 不使用平均手部姿态
+        flat_hand_mean=True,  # 不使用平均手部姿态
         use_hands=True,  # 启用手部
         use_face=True,   # 启用脸部
     ).to(device)

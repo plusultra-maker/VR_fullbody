@@ -63,7 +63,7 @@ def load_smplx_model(smplx_model_dir, gender='neutral', device='cuda'):
         num_expression_coeffs=10,
         ext='npz',
         use_pca=False,
-        flat_hand_mean=False,
+        flat_hand_mean=True,
         use_hands=True,
         use_face=True,
     ).to(device)
@@ -197,7 +197,7 @@ class SMPLXForwardKinematics(nn.Module):
                 num_expression_coeffs=10,
                 ext='npz',
                 use_pca=False,
-                flat_hand_mean=False,
+                flat_hand_mean=True,
                 use_hands=True,   # Keep True to match preprocessing script
                 use_face=True,    # Keep True to match preprocessing script
                 batch_size=1,     # 处理单个样本

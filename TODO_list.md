@@ -11,6 +11,176 @@
 - model
   - 首先整理一下val的计算，现在有些重复的，也有些不知道到底跟weight有没有关系
 
+
+## 11.25
+- 我觉得需要放大一些手部（用手部的那些点计算个bbox再略微放大），大不了upscale（以及分辨率换成128），而不是用现在的大bbox中很小的hand部分
+  - 这样可以让vit更好地capture手部的细节
+- find a fit vit backbone checkpoint for hand
+  - Jian wang egowholemocap
+    - check their hand estimation part
+    - btw Zhiyang said we can talk with Jian wang to give some suggestions, I can get some problem I think
+      - The important one is how we can trans knowledge from synthetic data to real image, they have some experience on this. What I am thinking is we could use light vision foundation model to help this, like SAM 3D pose
+  - 
+
+## 11.24
+- data
+  - [x] 注意IKNet确认坐标系使用的是什么系，我觉得smplx的系比较方便，因为后面还要FK，而unreal系更直观
+    - 还是先smplx系吧，这个对mlp来说无所谓的
+  - [x] 发现了重要的问题，就是帧id匹配
+    - 实际上画面n帧对应的smplx gt数据是n+1帧
+    - 只是个别场景发现可能还有点问题，就是vis_seq_001452_img0100_gt0101_offset+1这个大拇指对应上了，应该时间是正确对应的，但不知道为什么手gt看起来是很直的，而画面不是，晚点检查一下 _TODO_
+  - [x] 改变了3D joints pos的点集合范围
+    - 如前面所说，我添加了各两个手指到body内，这样应该适合IKNet的输入；手上加入了elbow
+  - [x] 计算完成了3rd的2D joint pos gt
+  - [ ] 计算ego的2D joint pos gt
+    - 我想直接使用fisheye的投影模型来计算
+    - 首先我们仍是参考scripts/dataset_preprocess/HAND_CROP_REPROJECTION_GUIDE.md中相关的渲染设定（比如图像的尺寸，包括pov cam attach到head的方式，但计算ego view的2D joint pos的逻辑完全改变，我们不再需要计算6个cube view的投影坐标然后转换，而是直接使用fisheye的投影模型来计算
+      - 具体分两步走
+      - 第一步我们要计算获取ego cam系下的joint 3D pos
+        - 首先这里与global trans和global ori以及任何的初始化位置旋转都无关，所以在FK时将其设为0即可
+        - 我觉得这里只需要保持在smplx的坐标系定义下计算即可，只需要正确的转换到opencv的图像坐标系即可
+        - 具体我们现在FK是没问题的（仍参考原来的可视化脚本scripts/dataset_preprocess/preprocess_bedlam_dual_with_bbox_with_2D.py），我们也有scripts/dataset_preprocess/visualize_dataset_joints.py这样的可视化脚本来将这些地面系的3D joints pos可视化，因此我现在需要的是确认如何获取这个理应attach到head的cam的实际的位置和朝向，从而计算其在cam系下的3D joint pos
+          
+- IKNet 
+  - pretrain
+    - 先用我们有的amass来训吧，暂时用rot表示的手部pose，明天确认一下如何用pca；更丰富的smplx数据在/home/boyang_intern/images/gendered_ground_truth里（当然子文件夹结构略复杂，读取的逻辑参考/home/boyang_intern/images/extract_bedlam_npz_from_csv_highbmi.py，这里我们不需要将其进行对应存储而只需要能正确的读取到npz文件从而获取有效的smplx参数数据）
+  - pretrain的逻辑
+    - IKNet的用于处理三个集合body和left hand, right hand的网络相互独立
+    - 首先逻辑是我们要训练后面可以被load进去作为整个pipeline的最后一步，接在现在的BodyJointNet的各个head的输出的后面，利用各个joint集合来预测smplx的旋转参数
+    - 具体的结构是各自都是独立的MLP
+      - 输入是shape参数（来自已有的shape head）+对应的joint pos（来自BodyJointNet的对应的head输出）
+      - 输出是对应的smplx旋转参数的6D表示，具体就是参考preprocess里存的各个集合的6D连续表示的形式
+        - 我们不预测global trans，因此body部分输出就是global ori的6D表示+其他21个joint rot的6D表示，应该也是与preprocess里存的形式对应一样
+      - 内部结构参考IKNet原论文,但我们先使用简单版本3层hidden(512d) mlp，输出就是类似preprocess中我们存的6D连续表示的各个部分的旋转参数
+        - 为了方便暂时仍使用hand的rot表示，之后再改成pca
+      - loss是对应的这些旋转参数的mse loss
+    - 具体实现:
+      - 获取input joint pos:我们的preprocess里已经有从最原始的smplx参数数据，计算出各个集合joint pos的方法, 因此现在只需要从更丰富的smplx数据文件夹中读取npz文件读出帧的smplx参数，然后用preprocess的代码计算出joint pos即可（注意为了提高泛化性，我们这里不再需要从csv获取原始的Yaw旋转，而可以直接随机生成一个yaw旋转，然后记得仍要叠加到smplx的global ori上，并确保记录这个新的global ori作为gt的一部分）
+      - 获取gt：如前所述，类似preprocessing记录各个集合的smplx旋转参数的6D连续表示作为gt
+      - 网络部分: 只需确保可以与configs/egofullbody/bedlam_dual_view_joint_train.py中描述的pipeline的head部分兼容，在预训练完成后可以在BodyJointNet的各个head的输出的后面加上同样的初始化定义后进行load就可以了
+      - 训练：
+        - 就是普通的从文件夹读数据计算需要的内容然后训练这些mlp网络
+        - 具体的代码形式，我觉得由于这个应该比较好实现，不需要完全归类到mmpose的框架里，因此单独一套代码实现并能保证存储的模型兼容后面load进我们的mmpose中的dual view pipeline即可
+
+## 11.15
+- data
+  - 需要再次确认一下smplx的global ori和FK结果，是不是能比较好的与至少是3rd的image的坐标系对应上
+    - 这件事本身可能没有任何影响，但对我们理解可视化结果比较重要
+  - 目前在计算3rd的相机系joint位置，因为涉及到smplx的坐标系转换到unreal的渲染系，以及仍是初始化位置和旋转与animation本身旋转的叠加，问题比较复杂，详见文档
+  - 有关render的坐标系的xyz如何与smplx的global ori以及trans对应还需要进一步确认。global ori与Yaw的对应之前已经对应上了，渲染环境里的初始化Yaw旋转和global ori的第y维度（共3维度）旋转是对应但方向相反的。而我发现smplx的trans实际上第2维度即y维度代表上下，同样smplx FK过后也是Y代表上下，这与渲染环境中的z代表上下高度不同。因此总需要一个坐标系转换的步骤。我觉得我们的计算的逻辑应该是这样比较好，就是我们先完全通过smplx的库，以及完全使用smplx的npz文件的trans和旋转的原数据，进行FK计算和trans叠加得到在smplx的坐标系定义下，每一个帧的每个joint的绝对位置。然后我给出smplx的坐标系xyz相对unreal的渲染坐标系x'y'z'的值的变换：“z'=y;”。 先把前面得到的joint位置变换到渲染坐标系，然后再叠加整体yaw旋转（即绕z轴旋转），然后再加初始化的位置偏移，再减去相机位置，得到相机系坐标。
+请你把这些内容补充修正在文档里。
+
+## 11.12 
+- hand crop
+  - 我们先处理一下reprojection来获取2D gt
+  - 3rd view 部分
+    - 相机的位置是可以固定的，人物的位置也是可以从csv得知的
+    - 因此可以求出所有点相对于相机系的坐标，然后从render的设置上得到焦段和图片尺寸 (1280*720)，就可以把所有的3D joint pos投影到2D图像上
+  - ego view 部分
+    - 相对tricky 一点
+    - cube阶段:原始数据是6个方向的图像，首先我们需要求出所有的3D joint pos会投影到哪个方向的图像上，以及它们的投影坐标
+      - 相机的offset在render的设置里，下面就是需要知道这个attach head的操作的头部位置和orientation
+        - 头部位置应该就是head这个joint的pos, 那加上这个offset就可以得到相机的pos
+        - 相机的orientation（因为相机相当于取6个方向的图像，这里说的就是front的方向）就是head joint的global ori的负方向
+          - 其他5个方向的相机ori可以就是再加上对应的旋转（注意正方向）
+        - 相机就是720*720的90度视角的cube视角图像，需要把每个joint 3D pos分别来计算它们在每个方向的投影坐标，判断它们是否在这个方向的图像上，以及它们的投影坐标（注意理论上每个joint 只会投影到一个方向的图像上）
+        - 这时候就可以可视化检查一下
+    - cube to 全景阶段以及全景到fisheye阶段
+      - 由于都是靠一些库实现的，这些cv库应该可以得知它们对某个像素位置的投影坐标是如何计算的，因此只要把前面得到的在6视角cube图像上的投影坐标转换为全景图像上的投影坐标，然后再转换为fisheye图像上的投影坐标就可以了
+  - 然后得到了这些2D joint pos的投影坐标后，由于手一般小于vit的256*256的分辨率，因此我们可以直接用这些2D joint pos为中心位置来计算一个256*256的bbox
+
+## 11.10
+- dataset
+  - 刚刚解决了手部FK不对的问题，注意之后使用bedlam数据的时候，无论是preprocess还是model中涉及到使用smplx来FK的时候，都要把flat_hand_mean设置为True
+    - 这样才能保证手部的姿态是正确的
+  - 下面要在preprocess中增加一些数据预计算
+    - 把smplx的hand pose多存一个PCA版本(这个好像没那么简单的实现，需要手动从那个12*45的矩阵逆变换回来），以便后面训练IKNet使用 （ _TOBEDONE_ 暂时跳过）
+    - 我觉得应该再额外存一个完全无global旋转的手部joint pos, 用于详细的优化手部pos，这个可能可以用mano的模型，每只手的单独实现
+      - 注意smplx的手部的pose是不是和mano是相同的，以及smplx的shape和mano的shape如何转换，也注意flat_hand_mean的设定
+    - 同时需要把所有的body旋转参数（外加global ori）都额外存成6D连续表示, 应该是21个joint加一个global ori
+  - 预处理双手的bbox
+    - 发现我能找到的模型效果比较差
+    - 最快最稳定的方法还是从数据的3D joint pos出发，投影到image plane上，然后根据这些2D joint pos来生成bbox
+      - 3rd的比较好办，就是ego的image这要求我们能准确的知道我们那个fisheye的变换模型
+- 测试6D连续表示的效果
+- model 改为 predict joints positions + IKNet，建立一个新的
+  - 简单的说，dataset和pipeline的相关内容只需要检测是否适配上面的修改，6D连续表示
+  - model的部分则是backbone和neck的部分都不变，只是head和相应的loss计算需要变
+    - 原来的head是直接输出smplx的params（当然two hands, body pose, global ori, shape等部分是根据各自的task tokens分别过head输出的）, 然后计算各个参数的loss，后面再用smplx的FK得到3D joint pos来计算joint pos的loss
+    - 现在我们改为仍是这些heads, 只有shape的head直接输出shape参数（以及计算参数loss）, 剩下的都直接输出joint pos
+      - body pose head: 输出smplx body的25个joint pos (75维) 
+      - left hand pose head: 输出left hand local的15个joint pos (45维)
+      - right hand pose head: 输出right hand local的15个joint pos (45维)
+      - 并且直接计算这些joint pos的mpjpe loss，没有参数loss
+    - 显然我们目前configs/egofullbody/bedlam_dual_view_train.py中指出的整个流程中有些需要修改，有些不要修改。请把需要修改的复制命名一个新版本从而不干扰之前的版本正常运行。比如应该基于mmpose/models/heads/body_rotation_net_v2.py重新复制并命名一个mmpose/models/heads/body_joint_net.py修改来实现这个head功能，比如mmpose/models/detectors/dual_view_pose.py整个描述整个model的流程的文件也要复制命名一个新的版本来修改，可以命名为dual_view_joint_pose.py，包括我们的config也要新建一个版本
+
+## 11.9
+- preprocess
+  - 重新检查trans ,目前应该是没问题是0的
+  - 重新检查FK的代码和结果，确保现在的输出确实是我们想要的样子（根据grok说FK应该得到手是21个joint，但我们现在的代码好像是15个joint
+    - 经过漫长的搜索和确认，我们发现smplx的FK输出就是15个hand joint, 没有hand tips.
+    - 而mano的FK输出才是21个hand joint, 包括hand tips
+    - 这说明如果要pretrain IKNet以及缝合grab的数据，要注意这一点
+    - 同时smplx原始数据，目前的amass一个是45维度，而不是PCA 12维度，在引入其他数据集时要注意
+    - 最后我们的IKNet输出要是PCA 12维度，因此我们要在preprocess时把smplx的hand pose多存一个PCA版本
+    - SMPLX的init和FK的可设置参数我们应该全部check一遍，比如flat_hand_mean=False,因为我们不确定bedlam的数据对应的应该是什么结果
+      - 我把flat_hand_mean设置为True了，得到一个新结果看看如何bedlam_dual_highbmi_full_with_global_hand_mean_true.pkl
+      - 确定了，我们的bedlam数据就是需要flat_hand_mean=True的时候才是对的，要不然FK的结果和照片动作对应不上
+
+## 11.8-9
+- 首先SMPLer-X的所有head输出都是6D连续表示，而我们用原始的欧拉角，可能就是为什么训练不稳定
+  - 把所有的pelvis pose 和 body pose都改成6D连续表示
+  - 手部用所谓的PCA参数表示
+- 之前我们对wrist和hand的旋转的理解还是有很大问题 _重要_
+  - 首先从smplx的params角度讲
+    - body pose: 3+63维 (global ori + 21个关节*3维)；除了pelvis外所有的joint的旋转都是相对于parent joint的
+      - 其中第0个关节是pelvis, 即global ori
+      - 第1个关节是left_hip, 它的旋转是相对于pelvis的
+      - 第2个关节是right_hip, 它的旋转是相对于pelvis的
+      - ...
+      - 20: left_wrist (左手腕关节，相对于 left_elbow)
+      - 21: right_wrist (右手腕关节，相对于 right_elbow)
+      - 也就是说这些joint的global position给定了，那么这里所有的body pose parameters都可以唯一确定
+        - 其实可能不是，因为手部的问题。现实中所谓手的轴向旋转本质上是手腕相对肘关节的轴向旋转。如果只给出手腕相对肘关节的position，那么只能确定一个2D的旋转，没有法确定轴向旋转
+        - 
+      - 当然实际上smplx的FK给出的body joint pos是25个joint, 因为加了jaw和2个eye
+    - hand pose：以left hand为例, 我们的原始数据是15个关节*3维的rot表示
+      - 首先先说其mano意义上的hand global ori，实际上它就是以小臂即left_wrist的global ori为基础的，因此从joint pos意义上这个hand global ori是由left_elbow和left_wrist的position唯一确定的
+        - 而我们现实世界里理解的手腕屈伸旋转，这个在rot参数上其实是被手部这些params中的各个关节1共同决定的（由于其实手掌没有那么高的自由度，因此这些关节1的rot参数实际上是有很强的correlation的，是冗余的，包括更远的finger joint rot也不是3D自由度的，所以PCA是有意义的）
+      - 
+    - shape
+    - [x]再检查一下smplx的FK，尤其是手哪里，我怎么感觉这些数据都过度的屈曲了.大拇指感觉也不对
+      - done， 见11.9有关flat_hand_mean=True的设定
+- 另一方面，我觉得我们用IKNet也可以缓解这个问题
+- 现在仍是两方面
+  - 先是把pose相关的head输出都改为预测所有的3D joint pos，然后用IKNet来得到smplx的旋转
+    - 可以先简单的维持目前的task tokens的设计,删去global ori的token，使用4个token
+      - shape token (1个)
+      - body pose token (1个)
+      - left hand pose token (1个)
+      - right hand pose token (1个)
+    - 删去shared mlp的设计。先计算shape，shape token仍由一个单独的shape head直接输出shape参数
+      - shape正常用参数loss计算loss
+    - 然后为剩下的3个task token分别设计一个head，输出对应的3D joint pos. 这些head接受的输入是对应的task token
+      - body pose head: 输出smplx body的25个joint pos (75维) 
+      - left hand pose head: 输出left hand local的15个joint pos (45维)， 只平移以left wrist为0点，且不进行旋转变换 (即我们目前的pkl里记录的形式)
+      - right hand pose head: 输出right hand local的15个joint pos (45维)，同上
+      - 这里各部分直接拿pkl记录的每个部分3D joint pos作为gt来计算loss (mpjpe)
+    - 接下来添加新的功能，就是对每部分的输出的3D joints pos添加对应的IKNet来得到smplx的旋转参数. 这些IKNet输入是对应的各自3D joints pos的集合以及前面得到的shape参数，输出是对应的smplx的6D旋转
+      - 注意，由于wrist的rot实际上很大部分是由手部的pose来影响的，因此这里的IKNet input需要特别的设计一下
+        - 每个hand pose IKNet的input除了hand local joint pos外，wrist已经为原点，但还需要加上对应的elbow joint pos (即left_elbow或right_elbow), 以及对应的wrist joint pos (left_wrist或right_wrist)
+        - body pose IKNet的input则是是25个body joint pos,外加每只手的index1和pinky1, 因为它们表现出了手部的轴向旋转
+      - body pose IKNet:  输出body pose的21* 6维的6D连续旋转参数，外加一个global ori的6D连续旋转参数，总共22*6维
+      - left hand pose IKNet:  输出left hand pose的PCA参数
+      - right hand pose IKNet:  输出right hand pose的PCA参数
+    - 最后把shape参数和得到的这些smplx旋转参数拼接起来，送入smplx的FK得到最终的3D joint pos
+      - 然后计算最终的3D joint pos与pkl中的3D joint pos的mpjpe loss
+      - 以及各个参数的loss
+    - 但注意这里有关键的问题
+  - 然后把hand crop出来
+    - 先使用HRNet来detect hand bbox -- egowholemocap进行了finetune, 不知道我们需不需要
+    - 如果这样，考虑hand是不是local化，或者hand的cross-view的时候加上body task token
+
 ## 11.6
 - [ ] bug fixing
   - 看实验结果，global ori的预测可能很差，因此我们要确认一下gt是不是正确的

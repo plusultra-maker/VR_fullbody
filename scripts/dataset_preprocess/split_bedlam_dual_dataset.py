@@ -198,7 +198,7 @@ def split_dual_view_by_baseline(input_pkl, train_seqs, val_seqs):
     return train_list, val_list
 
 
-def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42):
+def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42, filter_clean=False):
     """
     直接按序列分割dual view数据集（不依赖baseline）
     
@@ -207,6 +207,7 @@ def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42):
         output_dir: 输出目录
         train_ratio: 训练集比例
         seed: 随机种子
+        filter_clean: 是否只保留所有关节都可见的干净数据
     """
     print("=" * 80)
     print("🔀 BEDLAM Dual-View数据集分割（按序列随机分割）")
@@ -217,31 +218,48 @@ def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42):
         input_pkl, train_ratio, seed
     )
     
+    # ⭐ Optional: Filter clean data
+    if filter_clean:
+        print("\n🧹 Filtering Train Set:")
+        train_list = filter_clean_data(train_list)
+        print("\n🧹 Filtering Val Set:")
+        val_list = filter_clean_data(val_list)
+    
     # 保存
     os.makedirs(output_dir, exist_ok=True)
     
     train_path = os.path.join(output_dir, 'train.pkl')
     val_path = os.path.join(output_dir, 'val.pkl')
+    train_debug_path = os.path.join(output_dir, 'train_debug.pkl')
     
     train_data = {'data_list': train_list}
     val_data = {'data_list': val_list}
+    
+    # ⭐ 额外生成train_debug.pkl（前3000个样本用于快速debug）
+    debug_size = min(3000, len(train_list))
+    train_debug_data = {'data_list': train_list[:debug_size]}
     
     print(f"\n💾 保存分割结果...")
     
     with open(train_path, 'wb') as f:
         pickle.dump(train_data, f)
-    print(f"   ✅ Train: {train_path} ({os.path.getsize(train_path) / 1024 / 1024:.2f} MB)")
+    print(f"   ✅ Train: {train_path} ({os.path.getsize(train_path) / 1024 / 1024:.2f} MB, {len(train_list)} samples)")
     
     with open(val_path, 'wb') as f:
         pickle.dump(val_data, f)
-    print(f"   ✅ Val:   {val_path} ({os.path.getsize(val_path) / 1024 / 1024:.2f} MB)")
+    print(f"   ✅ Val:   {val_path} ({os.path.getsize(val_path) / 1024 / 1024:.2f} MB, {len(val_list)} samples)")
+    
+    with open(train_debug_path, 'wb') as f:
+        pickle.dump(train_debug_data, f)
+    print(f"   ✅ Train (Debug): {train_debug_path} ({os.path.getsize(train_debug_path) / 1024 / 1024:.2f} MB, {debug_size} samples)")
+    print(f"      → 用于快速debug，约 {debug_size // 32} iterations/epoch (batch_size=32)")
     
     print("\n" + "=" * 80)
     print("✅ 数据集分割完成！")
     print("=" * 80)
 
 
-def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, output_dir):
+def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, output_dir, filter_clean=False):
     """
     按照baseline的分割方式分割dual view数据集
     
@@ -250,6 +268,7 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
         baseline_train_pkl: baseline的train.pkl路径
         baseline_val_pkl: baseline的val.pkl路径
         output_dir: 输出目录
+        filter_clean: 是否只保留所有关节都可见的干净数据
     """
     print("=" * 80)
     print("🔀 BEDLAM Dual-View数据集分割（按照Baseline对齐）")
@@ -265,28 +284,100 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
         input_pkl, train_seqs, val_seqs
     )
     
+    # ⭐ Optional: Filter clean data
+    if filter_clean:
+        print("\n🧹 Filtering Train Set:")
+        train_list = filter_clean_data(train_list)
+        print("\n🧹 Filtering Val Set:")
+        val_list = filter_clean_data(val_list)
+    
     # 保存
     os.makedirs(output_dir, exist_ok=True)
     
     train_path = os.path.join(output_dir, 'train.pkl')
     val_path = os.path.join(output_dir, 'val.pkl')
+    train_debug_path = os.path.join(output_dir, 'train_debug.pkl')
     
     train_data = {'data_list': train_list}
     val_data = {'data_list': val_list}
+    
+    # ⭐ 额外生成train_debug.pkl（前3000个样本用于快速debug）
+    debug_size = min(3000, len(train_list))
+    train_debug_data = {'data_list': train_list[:debug_size]}
     
     print(f"\n💾 保存分割结果...")
     
     with open(train_path, 'wb') as f:
         pickle.dump(train_data, f)
-    print(f"   ✅ Train: {train_path} ({os.path.getsize(train_path) / 1024 / 1024:.2f} MB)")
+    print(f"   ✅ Train: {train_path} ({os.path.getsize(train_path) / 1024 / 1024:.2f} MB, {len(train_list)} samples)")
     
     with open(val_path, 'wb') as f:
         pickle.dump(val_data, f)
-    print(f"   ✅ Val:   {val_path} ({os.path.getsize(val_path) / 1024 / 1024:.2f} MB)")
+    print(f"   ✅ Val:   {val_path} ({os.path.getsize(val_path) / 1024 / 1024:.2f} MB, {len(val_list)} samples)")
+    
+    with open(train_debug_path, 'wb') as f:
+        pickle.dump(train_debug_data, f)
+    print(f"   ✅ Train (Debug): {train_debug_path} ({os.path.getsize(train_debug_path) / 1024 / 1024:.2f} MB, {debug_size} samples)")
+    print(f"      → 用于快速debug，约 {debug_size // 32} iterations/epoch (batch_size=32)")
     
     print("\n" + "=" * 80)
     print("✅ 数据集分割完成！")
     print("=" * 80)
+
+
+def filter_clean_data(data_list):
+    """
+    Filter data to keep only frames where all RELEVANT joints are visible in both views.
+    
+    Criteria:
+    1. 3rd View: All 55 joints must be visible (>= 0).
+    2. Ego View: All joints EXCEPT Head/Face must be visible.
+       - Ignore indices: 15 (Head), 22 (Jaw), 23 (L_Eye), 24 (R_Eye)
+       - These are naturally invisible in Ego view (camera on head).
+    
+    Args:
+        data_list: List of data items
+        
+    Returns:
+        clean_list: Filtered list of data items
+    """
+    print(f"\n🧹 Filtering for clean data...")
+    print(f"   Criteria: 3rd View (All 55 visible) AND Ego View (Body+Hands visible, ignore Head/Face)")
+    
+    clean_list = []
+    total = len(data_list)
+    
+    # Indices to ignore in Ego view: 15 (Head), 22 (Jaw), 23 (L_Eye), 24 (R_Eye)
+    ego_ignore_indices = [15, 22, 23, 24]
+    ego_check_indices = [i for i in range(55) if i not in ego_ignore_indices]
+    
+    for item in data_list:
+        # 1. Check 3rd view (Strict: All 55 must be visible)
+        j2d_3rd = item.get('joints_2d_3rd')
+        if j2d_3rd is None:
+            continue
+        
+        if np.any(j2d_3rd < 0):
+            continue
+
+        # 2. Check Ego view (Relaxed: Ignore Head/Face)
+        j2d_ego = item.get('joints_2d_ego')
+        if j2d_ego is None:
+            continue
+        
+        # Check only relevant joints
+        j2d_ego_subset = j2d_ego[ego_check_indices]
+        if np.any(j2d_ego_subset < 0):
+            continue
+            
+        clean_list.append(item)
+        
+    removed = total - len(clean_list)
+    print(f"   Original: {total}")
+    print(f"   Clean:    {len(clean_list)}")
+    print(f"   Removed:  {removed} ({removed/total*100:.1f}%)")
+    
+    return clean_list
 
 
 def main():
@@ -327,6 +418,10 @@ Examples:
     parser.add_argument('--seed', type=int, default=42,
                         help='Random seed for direct split (default: 42)')
     
+    # ⭐ New argument
+    parser.add_argument('--filter_clean', action='store_true',
+                        help='Filter out frames where not all joints are visible in both views')
+    
     args = parser.parse_args()
     
     # 判断使用哪种模式
@@ -337,7 +432,8 @@ Examples:
             args.input_pkl,
             args.baseline_train_pkl,
             args.baseline_val_pkl,
-            args.output_dir
+            args.output_dir,
+            filter_clean=args.filter_clean
         )
     else:
         # 模式2：直接按序列分割
@@ -351,7 +447,8 @@ Examples:
             args.input_pkl,
             args.output_dir,
             args.train_ratio,
-            args.seed
+            args.seed,
+            filter_clean=args.filter_clean
         )
 
 
