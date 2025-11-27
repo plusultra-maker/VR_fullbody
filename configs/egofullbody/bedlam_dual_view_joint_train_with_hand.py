@@ -230,7 +230,7 @@ model = dict(
         mlp_ratio=4,
         qkv_bias=True,
         drop_path_rate=0.3,
-        num_task_tokens=4,
+        num_task_tokens=2, # ⭐ v2: Only Shape and Body tokens from backbone
     ),
     
     fusion_neck=dict(

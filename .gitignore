@@ -50,8 +50,10 @@ checkpoints/*.pth
 pretrained_models/
 human_models/
 
-# Dataset 
+
+# Dataset & visualization resources
 demo/resources/imgs/
+vis_hand_pipeline/
 
 
 # debug files
