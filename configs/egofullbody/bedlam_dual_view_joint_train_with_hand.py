@@ -234,7 +234,7 @@ model = dict(
     ),
     
     fusion_neck=dict(
-        type='CrossViewFusionWithHand',  # ⭐ New Fusion Module
+        type='CrossViewFusion',  # ⭐ Changed to standard CrossViewFusion (used 3 times)
         embed_dim=768,
         num_layers=3,
         num_heads=12,
@@ -323,7 +323,7 @@ test_pipeline = val_pipeline
 # ============================================================================
 
 data = dict(
-    samples_per_gpu=6,
+    samples_per_gpu=16,
     workers_per_gpu=4,
     val_dataloader=dict(samples_per_gpu=1),
     test_dataloader=dict(samples_per_gpu=1),
