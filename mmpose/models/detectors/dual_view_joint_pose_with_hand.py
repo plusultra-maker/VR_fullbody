@@ -203,31 +203,33 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         right_hand_ego_tokens = self._extract_tokens(self.right_hand_ego_backbone, right_hand_ego_img)
         right_hand_third_tokens = self._extract_tokens(self.right_hand_third_backbone, right_hand_third_img)
         
-        # 4. Hierarchical Cross-view fusion
+        # 4. Hierarchical Cross-view fusion (v1: Hand tokens skip global fusion)
+        
+        # Split task tokens (Assuming order: Shape, Body, L_Hand, R_Hand)
+        task_tokens_body_group = task_tokens[:, 0:2] # Shape, Body
+        l_hand_token_raw = task_tokens[:, 2:3]
+        r_hand_token_raw = task_tokens[:, 3:4]
         
         # 4.1 Body Fusion (Global)
-        # Inputs: pov_features, third_features, task_tokens [Shape, Body, L_Hand, R_Hand]
+        # Inputs: pov_features, third_features, task_tokens [Shape, Body]
         fused_task_tokens_body = self.fusion_neck_body(
-            pov_features, third_features, task_tokens
+            pov_features, third_features, task_tokens_body_group
         )
         
-        # Split tokens (Assuming order: Shape, Body, L_Hand, R_Hand)
         shape_token = fused_task_tokens_body[:, 0:1]
         body_token = fused_task_tokens_body[:, 1:2]
-        l_hand_token_init = fused_task_tokens_body[:, 2:3]
-        r_hand_token_init = fused_task_tokens_body[:, 3:4]
         
         # 4.2 Left Hand Fusion
-        # Inputs: LH_Ego, LH_3rd, [L_Hand_Init, Body_Token(detached)]
-        lh_task_input = torch.cat([l_hand_token_init, body_token.detach()], dim=1)
+        # Inputs: LH_Ego, LH_3rd, [L_Hand_Raw, Body_Token(detached)]
+        lh_task_input = torch.cat([l_hand_token_raw, body_token.detach()], dim=1)
         fused_lh_tokens = self.fusion_neck_left_hand(
             left_hand_ego_tokens, left_hand_third_tokens, lh_task_input
         )
         l_hand_token_final = fused_lh_tokens[:, 0:1]
         
         # 4.3 Right Hand Fusion
-        # Inputs: RH_Ego, RH_3rd, [R_Hand_Init, Body_Token(detached)]
-        rh_task_input = torch.cat([r_hand_token_init, body_token.detach()], dim=1)
+        # Inputs: RH_Ego, RH_3rd, [R_Hand_Raw, Body_Token(detached)]
+        rh_task_input = torch.cat([r_hand_token_raw, body_token.detach()], dim=1)
         fused_rh_tokens = self.fusion_neck_right_hand(
             right_hand_ego_tokens, right_hand_third_tokens, rh_task_input
         )
@@ -298,28 +300,31 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         right_hand_ego_tokens = self._extract_tokens(self.right_hand_ego_backbone, right_hand_ego_img)
         right_hand_third_tokens = self._extract_tokens(self.right_hand_third_backbone, right_hand_third_img)
         
-        # 2. Hierarchical Cross-view fusion
+        # 2. Hierarchical Cross-view fusion (v1: Hand tokens skip global fusion)
+        
+        # Split task tokens
+        task_tokens_body_group = task_tokens[:, 0:2] # Shape, Body
+        l_hand_token_raw = task_tokens[:, 2:3]
+        r_hand_token_raw = task_tokens[:, 3:4]
         
         # 2.1 Body Fusion (Global)
         fused_task_tokens_body = self.fusion_neck_body(
-            pov_features, third_features, task_tokens
+            pov_features, third_features, task_tokens_body_group
         )
         
         # Split tokens
         shape_token = fused_task_tokens_body[:, 0:1]
         body_token = fused_task_tokens_body[:, 1:2]
-        l_hand_token_init = fused_task_tokens_body[:, 2:3]
-        r_hand_token_init = fused_task_tokens_body[:, 3:4]
         
         # 2.2 Left Hand Fusion
-        lh_task_input = torch.cat([l_hand_token_init, body_token.detach()], dim=1)
+        lh_task_input = torch.cat([l_hand_token_raw, body_token.detach()], dim=1)
         fused_lh_tokens = self.fusion_neck_left_hand(
             left_hand_ego_tokens, left_hand_third_tokens, lh_task_input
         )
         l_hand_token_final = fused_lh_tokens[:, 0:1]
         
         # 2.3 Right Hand Fusion
-        rh_task_input = torch.cat([r_hand_token_init, body_token.detach()], dim=1)
+        rh_task_input = torch.cat([r_hand_token_raw, body_token.detach()], dim=1)
         fused_rh_tokens = self.fusion_neck_right_hand(
             right_hand_ego_tokens, right_hand_third_tokens, rh_task_input
         )

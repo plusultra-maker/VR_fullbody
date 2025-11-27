@@ -13,7 +13,14 @@
 
 ## 11.27
 - 确认一下我们的更改有没有什么问题
+  - 先检查一下hand crop现在的情况，以及resize的逻辑
   - token哪里，现在的token从neck那里就不同了，检查一下是不是按我想的进行的
+  - 刚刚的commit 
+    - 称为hand/body separated cross view neck v0 
+      - > 5b61e7023156f185123e17cc8c66cc58f93ab08 ）
+      - 方法是全图cross view仍是四个task token一起过whole neck, 然后body token.detach()， hand token分别过各自的hand neck
+    - 下面写一个v1 , 让hand token不过whole neck，只过hand neck
+    - 再搞一个v2，就是hand token都不在3rd view vit那里初始化，而是只在hand neck前初始化
 
 
 ## 11.25
