@@ -117,13 +117,14 @@ model = dict(
     
     # Pretrained weights
     pretrained={
-        'pov_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
-        'third_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
-        # Hand backbones use same pretrained weights
-        'left_hand_ego_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
-        'left_hand_third_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
-        'right_hand_ego_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
-        'right_hand_third_backbone': 'pretrained_models/vitpose_base_coco_aic_mpii.pth',
+        # Use stripped version to ensure keys match (removed 'backbone.' prefix)
+        'pov_backbone': 'pretrained_models/vitpose_base_wholebody_converted_standard.pth',
+        'third_backbone': 'pretrained_models/vitpose_base_wholebody_converted_standard.pth',
+        # Hand backbones use the converted checkpoint (keys mapped to MMPose ViT format)
+        'left_hand_ego_backbone': 'pretrained_models/vitformer_base_joint_converted_v2.pth',
+        'left_hand_third_backbone': 'pretrained_models/vitformer_base_joint_converted_v2.pth',
+        'right_hand_ego_backbone': 'pretrained_models/vitformer_base_joint_converted_v2.pth',
+        'right_hand_third_backbone': 'pretrained_models/vitformer_base_joint_converted_v2.pth',
     },
 
     pov_backbone=dict(
@@ -330,7 +331,7 @@ data = dict(
     
     train=dict(
         type='BedlamDualViewHandDataset',  # ⭐ New Dataset Class
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand/train.pkl', # Updated PKL
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/train.pkl', # Updated PKL
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -340,7 +341,7 @@ data = dict(
     
     val=dict(
         type='BedlamDualViewHandDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -350,7 +351,7 @@ data = dict(
     
     test=dict(
         type='BedlamDualViewHandDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,

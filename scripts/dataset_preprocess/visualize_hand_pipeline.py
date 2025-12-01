@@ -9,6 +9,45 @@ from pathlib import Path
 # Pipeline Logic Simulation (Copied from hand_transforms.py)
 # ============================================================================
 
+def sanitize_bbox(bbox, img_width, img_height):
+    x, y, w, h = bbox
+    x1 = np.max((0, x))
+    y1 = np.max((0, y))
+    x2 = np.min((img_width - 1, x1 + np.max((0, w - 1))))
+    y2 = np.min((img_height - 1, y1 + np.max((0, h - 1))))
+    if w <= 0 or h <= 0: return None
+    bbox[0] = x1
+    bbox[1] = y1
+    bbox[2] = x2 - x1
+    bbox[3] = y2 - y1
+    return bbox
+
+def compute_hand_bbox_dynamic(wrist_2d, finger_joints_2d, img_w, img_h, expansion_ratio=1.25):
+    if wrist_2d[0] < 0 or wrist_2d[1] < 0: return None
+    valid_points = [wrist_2d]
+    for j in finger_joints_2d:
+        if j[0] >= 0 and j[1] >= 0: valid_points.append(j)
+    valid_points = np.array(valid_points)
+    
+    if len(valid_points) <= 1:
+        c_x, c_y = wrist_2d[0], wrist_2d[1]
+        L = 100.0
+    else:
+        x_min = np.min(valid_points[:, 0])
+        x_max = np.max(valid_points[:, 0])
+        y_min = np.min(valid_points[:, 1])
+        y_max = np.max(valid_points[:, 1])
+        c_x = (x_min + x_max) / 2.0
+        c_y = (y_min + y_max) / 2.0
+        w = x_max - x_min
+        h = y_max - y_min
+        L = max(w, h)
+        L = max(L, 20.0)
+    
+    L_loose = L * expansion_ratio
+    bbox = np.array([c_x - L_loose/2.0, c_y - L_loose/2.0, L_loose, L_loose], dtype=np.float32)
+    return sanitize_bbox(bbox, img_w, img_h)
+
 class CropHandImages:
     """
     Simulate CropHandImages pipeline
@@ -101,6 +140,23 @@ def visualize_sample(sample, pov_root, third_root, output_path, cropper, resizer
     pov_img = cv2.imread(pov_path)
     third_img = cv2.imread(third_path)
     
+    # Compute New BBoxes for 3rd View (for comparison)
+    joints_2d_3rd = sample.get('joints_2d_3rd')
+    new_bbox_l_3rd = None
+    new_bbox_r_3rd = None
+    
+    if joints_2d_3rd is not None:
+        h, w = third_img.shape[:2]
+        # Left Hand (Wrist: 20, Fingers: 25-39)
+        wrist_l = joints_2d_3rd[20]
+        fingers_l = joints_2d_3rd[25:40]
+        new_bbox_l_3rd = compute_hand_bbox_dynamic(wrist_l, fingers_l, w, h)
+        
+        # Right Hand (Wrist: 21, Fingers: 40-54)
+        wrist_r = joints_2d_3rd[21]
+        fingers_r = joints_2d_3rd[40:55]
+        new_bbox_r_3rd = compute_hand_bbox_dynamic(wrist_r, fingers_r, w, h)
+    
     # Prepare results dict for pipeline
     results = {
         'pov_img': pov_img.copy(),
@@ -123,9 +179,14 @@ def visualize_sample(sample, pov_root, third_root, output_path, cropper, resizer
     draw_bbox(vis_pov, sample.get('bbox_ego_left_hand'), (0, 0, 255), 2, "L_Hand")
     draw_bbox(vis_pov, sample.get('bbox_ego_right_hand'), (255, 0, 0), 2, "R_Hand")
     
-    # Draw 3rd Bboxes
-    draw_bbox(vis_third, sample.get('left_hand_bbox'), (0, 0, 255), 2, "L_Hand")
-    draw_bbox(vis_third, sample.get('right_hand_bbox'), (255, 0, 0), 2, "R_Hand")
+    # Draw 3rd Bboxes (Old vs New)
+    # Old: Red/Blue
+    draw_bbox(vis_third, sample.get('left_hand_bbox'), (0, 0, 255), 2, "L_Old")
+    draw_bbox(vis_third, sample.get('right_hand_bbox'), (255, 0, 0), 2, "R_Old")
+    
+    # New: Yellow/Cyan
+    draw_bbox(vis_third, new_bbox_l_3rd, (0, 255, 255), 2, "L_New")
+    draw_bbox(vis_third, new_bbox_r_3rd, (255, 255, 0), 2, "R_New")
     
     # Resize originals for display (maintain aspect ratio, max height 512)
     def resize_for_vis(img, target_h=512):

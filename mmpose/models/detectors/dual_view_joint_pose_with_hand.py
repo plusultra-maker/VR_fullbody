@@ -43,6 +43,12 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         self.fusion_neck_left_hand = build_neck(fusion_cfg)
         self.fusion_neck_right_hand = build_neck(fusion_cfg)
         
+        # Initialize weights for new fusion necks
+        if hasattr(self.fusion_neck_left_hand, 'init_weights'):
+            self.fusion_neck_left_hand.init_weights()
+        if hasattr(self.fusion_neck_right_hand, 'init_weights'):
+            self.fusion_neck_right_hand.init_weights()
+        
         # Build Hand Backbones
         self.left_hand_ego_backbone = build_backbone(left_hand_ego_backbone)
         self.left_hand_third_backbone = build_backbone(left_hand_third_backbone)
@@ -62,6 +68,43 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         self.right_hand_token = nn.Parameter(torch.zeros(1, 1, token_dim))
         nn.init.normal_(self.left_hand_token, std=0.02)
         nn.init.normal_(self.right_hand_token, std=0.02)
+
+    def init_weights(self, pretrained=None):
+        """Initialize model weights."""
+        # Initialize POV backbone
+        if hasattr(self, 'pov_backbone'):
+            if isinstance(pretrained, dict) and 'pov_backbone' in pretrained:
+                self.pov_backbone.init_weights(pretrained['pov_backbone'])
+            else:
+                self.pov_backbone.init_weights(pretrained)
+        
+        # Initialize 3rd backbone
+        if hasattr(self, 'third_backbone'):
+            if isinstance(pretrained, dict) and 'third_backbone' in pretrained:
+                self.third_backbone.init_weights(pretrained['third_backbone'])
+            else:
+                self.third_backbone.init_weights(None)
+            
+        # Initialize Hand Backbones (only if they exist)
+        if hasattr(self, 'left_hand_ego_backbone'):
+            self.init_hand_weights(pretrained)
+        
+        # Initialize Fusion Necks
+        # Handle original fusion_neck (during super init)
+        if hasattr(self, 'fusion_neck') and hasattr(self.fusion_neck, 'init_weights'):
+            self.fusion_neck.init_weights()
+            
+        # Handle split fusion necks
+        if hasattr(self, 'fusion_neck_body') and hasattr(self.fusion_neck_body, 'init_weights'):
+            self.fusion_neck_body.init_weights()
+        if hasattr(self, 'fusion_neck_left_hand') and hasattr(self.fusion_neck_left_hand, 'init_weights'):
+            self.fusion_neck_left_hand.init_weights()
+        if hasattr(self, 'fusion_neck_right_hand') and hasattr(self.fusion_neck_right_hand, 'init_weights'):
+            self.fusion_neck_right_hand.init_weights()
+            
+        # Initialize Head
+        if hasattr(self, 'joint_head') and hasattr(self.joint_head, 'init_weights'):
+            self.joint_head.init_weights()
         
     def train_step(self, data_batch, optimizer, **kwargs):
         """Training step function."""

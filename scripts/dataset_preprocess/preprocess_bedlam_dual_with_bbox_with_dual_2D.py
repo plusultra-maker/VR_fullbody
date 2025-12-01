@@ -1152,7 +1152,7 @@ def extract_body_joints(smplx_joints):
     
     包含：
     - pelvis, hips, spine, knees, ankles, feet, neck, collars, head, shoulders, elbows, wrists, jaw, eyes
-    - 新增：Left Index1 (25), Left Pinky1 (31), Right Index1 (40), Right Pinky1 (36)
+    - 新增：Left Index1 (25), Left Pinky1 (31), Right Index1 (40), Right Pinky1 (46)
     
     Returns:
         smplx_body_joints: (29, 3) numpy array，以pelvis为原点的局部坐标系
@@ -1168,8 +1168,8 @@ def extract_body_joints(smplx_joints):
     body_basic = wholebody_joints[:25]  # (25, 3)
     
     # 提取新增的手部关键点
-    # 25: Left Index1, 31: Left Pinky1, 40: Right Index1, 36: Right Pinky1
-    hand_keypoints_indices = [25, 31, 40, 36]
+    # 25: Left Index1, 31: Left Pinky1, 40: Right Index1, 46: Right Pinky1
+    hand_keypoints_indices = [25, 31, 40, 46]
     hand_keypoints = wholebody_joints[hand_keypoints_indices]  # (4, 3)
     
     # 合并
@@ -1646,36 +1646,48 @@ def compute_hand_bbox_dynamic(wrist_2d, finger_joints_2d, img_w, img_h, expansio
     if wrist_2d[0] < 0 or wrist_2d[1] < 0:
         return None
         
-    # Filter valid finger joints
-    valid_fingers = []
+    # Collect all valid points (wrist + fingers)
+    valid_points = [wrist_2d]
     for j in finger_joints_2d:
         if j[0] >= 0 and j[1] >= 0:
-            valid_fingers.append(j)
+            valid_points.append(j)
             
-    if not valid_fingers:
-        # Fallback: if no fingers visible, use a default small box (e.g. 50px radius)
-        # or return None. Let's use a default box to avoid losing the hand if wrist is visible.
-        L = 50.0
-    else:
-        valid_fingers = np.array(valid_fingers)
-        # Calculate deltas
-        deltas = np.abs(valid_fingers - wrist_2d) # (N, 2)
-        max_delta_x = np.max(deltas[:, 0])
-        max_delta_y = np.max(deltas[:, 1])
-        # Strict half-size
-        L = max(max_delta_x, max_delta_y)
-        # Ensure minimum size
-        L = max(L, 10.0)
+    valid_points = np.array(valid_points)
     
-    # Loose half-size
+    if len(valid_points) <= 1:
+        # Fallback: if only wrist is visible or no fingers, use a default small box
+        # Center at wrist, size 100x100 (radius 50)
+        c_x, c_y = wrist_2d[0], wrist_2d[1]
+        L = 100.0
+    else:
+        # Calculate min/max
+        x_min = np.min(valid_points[:, 0])
+        x_max = np.max(valid_points[:, 0])
+        y_min = np.min(valid_points[:, 1])
+        y_max = np.max(valid_points[:, 1])
+        
+        # Center
+        c_x = (x_min + x_max) / 2.0
+        c_y = (y_min + y_max) / 2.0
+        
+        # Dimensions
+        w = x_max - x_min
+        h = y_max - y_min
+        
+        # Square side length (strict)
+        L = max(w, h)
+        # Ensure minimum size
+        L = max(L, 20.0)
+    
+    # Loose side length
     L_loose = L * expansion_ratio
     
-    # BBox (centered on wrist)
+    # BBox (centered on computed center)
     bbox = np.array([
-        wrist_2d[0] - L_loose,
-        wrist_2d[1] - L_loose,
-        2 * L_loose,
-        2 * L_loose
+        c_x - L_loose / 2.0,
+        c_y - L_loose / 2.0,
+        L_loose,
+        L_loose
     ], dtype=np.float32)
     
     # Sanitize

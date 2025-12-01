@@ -381,19 +381,44 @@ def load_checkpoint(model,
         H, W = model.patch_embed.patch_shape
         num_patches = model.patch_embed.num_patches
         num_extra_tokens = model.pos_embed.shape[-2] - num_patches
-        # height (== width) for the checkpoint position embedding
-        orig_size = int((pos_embed_checkpoint.shape[-2] - num_extra_tokens) ** 0.5)
-        if rank == 0:
-            print("Position interpolate from %dx%d to %dx%d" % (orig_size, orig_size, H, W))
-        extra_tokens = pos_embed_checkpoint[:, :num_extra_tokens]
-        # only the position tokens are interpolated
-        pos_tokens = pos_embed_checkpoint[:, num_extra_tokens:]
-        pos_tokens = pos_tokens.reshape(-1, orig_size, orig_size, embedding_size).permute(0, 3, 1, 2)
-        pos_tokens = torch.nn.functional.interpolate(
-            pos_tokens, size=(H, W), mode='bicubic', align_corners=False)
-        pos_tokens = pos_tokens.permute(0, 2, 3, 1).flatten(1, 2)
-        new_pos_embed = torch.cat((extra_tokens, pos_tokens), dim=1)
-        state_dict['pos_embed'] = new_pos_embed
+        
+        # Check if shapes match exactly
+        if pos_embed_checkpoint.shape == model.pos_embed.shape:
+            state_dict['pos_embed'] = pos_embed_checkpoint
+        else:
+            # Determine original size
+            n_tokens = pos_embed_checkpoint.shape[-2] - num_extra_tokens
+            orig_size = int(n_tokens ** 0.5)
+            
+            orig_h, orig_w = orig_size, orig_size
+            if orig_size * orig_size != n_tokens:
+                # Heuristic for common ViTPose resolution (256x192 -> 16x12 patches)
+                if n_tokens == 192:
+                    orig_h, orig_w = 16, 12
+                else:
+                    if rank == 0:
+                        print(f"Warning: Non-square positional embedding with {n_tokens} tokens. Assuming {orig_h}x{orig_w} which is incorrect.")
+
+            if rank == 0:
+                print("Position interpolate from %dx%d to %dx%d" % (orig_h, orig_w, H, W))
+                
+            extra_tokens = pos_embed_checkpoint[:, :num_extra_tokens]
+            # only the position tokens are interpolated
+            pos_tokens = pos_embed_checkpoint[:, num_extra_tokens:]
+            try:
+                pos_tokens = pos_tokens.reshape(-1, orig_h, orig_w, embedding_size).permute(0, 3, 1, 2)
+                pos_tokens = torch.nn.functional.interpolate(
+                    pos_tokens, size=(H, W), mode='bicubic', align_corners=False)
+                pos_tokens = pos_tokens.permute(0, 2, 3, 1).flatten(1, 2)
+                new_pos_embed = torch.cat((extra_tokens, pos_tokens), dim=1)
+                state_dict['pos_embed'] = new_pos_embed
+            except Exception as e:
+                if rank == 0:
+                    print(f"Error interpolating pos_embed: {e}. Skipping pos_embed loading.")
+                # If interpolation fails, we might want to skip loading pos_embed to avoid crash, 
+                # or let it crash if critical. 
+                # For now, let's remove it from state_dict so other weights load.
+                del state_dict['pos_embed']
 
     new_state_dict = copy.deepcopy(state_dict)
     if part_features is not None:

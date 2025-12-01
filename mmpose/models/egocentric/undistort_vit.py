@@ -8,6 +8,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.utils.checkpoint as checkpoint
 from timm.models.layers import drop_path, to_2tuple, trunc_normal_
+import logging
+from mmpose.models.backbones.utils.vitpose_checkpoint import load_checkpoint
 
 from mmpose.models import build_posenet
 from mmpose.models.backbones.base_backbone import BaseBackbone
@@ -191,6 +193,7 @@ class PatchEmbed(nn.Module):
 
         self.proj = nn.Conv2d(in_chans, embed_dim, kernel_size=patch_size, stride=(patch_size[0] // ratio),
                               padding=0)
+        self.patch_shape = (patch_num_vertical, patch_num_horizontal)
 
     def forward(self, x, **kwargs):
         B, patch_num, C, H, W = x.shape
@@ -330,8 +333,9 @@ class UndistortViT(BaseBackbone):
             pretrained (str, optional): Path to pre-trained weights.
                 Defaults to None.
         """
-        # super().init_weights(pretrained, patch_padding=self.patch_padding)
-        super().init_weights(pretrained)
+        if isinstance(pretrained, str):
+            logger = logging.getLogger()
+            load_checkpoint(self, pretrained, strict=False, logger=logger, patch_padding=self.patch_padding)
 
         if pretrained is None:
             def _init_weights(m):

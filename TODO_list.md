@@ -11,6 +11,23 @@
 - model
   - 首先整理一下val的计算，现在有些重复的，也有些不知道到底跟weight有没有关系
 
+## 12.1
+- 实验
+  - 发现其实前面在改了model初始化后，body和hand的结果都还不错（有时候的确不能只看前几个epoch的结果）
+    - 大概val集合上body和hand的mpjpe都在0.06左右，数据上看比之前稳定了很多
+    - 可视化一下
+      - body的部分基本看不出问题了，下一步就是拿一个连续的动画序列来看看，然后track一下
+      - hand的部分，结果上看 大部分时候能正确的给出手的整体方向（但手心朝上的测试例就不行，手心还是朝下
+      - 而具体的手部姿势则仍不行，基本给出的都是手偏伸直的姿势
+  - 总结：
+    - hand的问题的可能原因很多
+      - 我认为最主要的是三点
+        - 第一就是缺乏对occlusion的特别处理
+          - 过多的无意义数据混杂，会导致cross-view的部分被干扰而变得保守
+        - 第二就是数据集的问题，bedlam的数据手部动作其实并不丰富.还有部分原因是当前的highbmi数据集本身也是容易导致手部遮挡的
+        - 第三就是pretrained backbone，不清楚现在这个backbone是否work的很好，需要找一个更稳定的backbone
+          - hamer问题是vit-h太大，jianwang的不是vit-based的
+
 ## 11.27
 - 确认一下我们的更改有没有什么问题
   - 先检查一下hand crop现在的情况，以及resize的逻辑
@@ -21,7 +38,13 @@
       - 方法是全图cross view仍是四个task token一起过whole neck, 然后body token.detach()， hand token分别过各自的hand neck
     - 下面写一个v1 , 让hand token不过whole neck，只过hand neck
     - 再搞一个v2，就是hand token都不在3rd view vit那里初始化，而是只在hand neck前初始化
-
+- 问题应该没有 就是需要优化手部的内容
+  - bbox，我进行了改动，还是把hand的bbox弄小一些，以手的中心为中心而不是手腕为中心，这样hand占crop的比例会更大一些:bedlam_dual_highbmi_full_global_hand_dual_2D_1127.pkl
+    - 我们先试一下这样会不会好一点
+  - hand vit backbone--之前用的vitpose显然不合适，domain差的太大
+    - 我先看一下hamer是什么size的
+  - 如果都不行 那考虑是不是因为遮挡的问题导致model混乱了
+- 发现初始化可能有问题
 
 ## 11.25
 - 我觉得需要放大一些手部（用手部的那些点计算个bbox再略微放大），大不了upscale（以及分辨率换成128），而不是用现在的大bbox中很小的hand部分

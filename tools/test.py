@@ -176,6 +176,9 @@ def main():
     rank, _ = get_dist_info()
     eval_config = cfg.get('evaluation', {})
     eval_config = merge_configs(eval_config, dict(metric=args.eval))
+    # Remove res_folder from eval_config if it exists to avoid multiple values error
+    if 'res_folder' in eval_config:
+        eval_config.pop('res_folder')
 
     if rank == 0:
         if args.out:

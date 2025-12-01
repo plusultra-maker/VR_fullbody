@@ -1,0 +1,1166 @@
+Loading config: configs/egofullbody/bedlam_dual_view_joint_train_with_hand.py
+Building model...
+load checkpoint from local path: pretrained_models/vitpose_base_wholebody_stripped.pth
+WARNING:root:The model and loaded state dict do not match exactly
+
+size mismatch for pos_embed: copying a param with shape torch.Size([1, 193, 768]) from checkpoint, the shape in current model is torch.Size([1, 257, 768]).
+size mismatch for blocks.0.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.0.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.1.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.1.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.2.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.2.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.3.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.3.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.4.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.4.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.5.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.5.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.6.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.6.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.7.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.7.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.8.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.8.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.9.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.9.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.10.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.10.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.11.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.11.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+unexpected key in source state_dict: associate_keypoint_heads.0.deconv_layers.0.weight, associate_keypoint_heads.0.deconv_layers.1.weight, associate_keypoint_heads.0.deconv_layers.1.bias, associate_keypoint_heads.0.deconv_layers.1.running_mean, associate_keypoint_heads.0.deconv_layers.1.running_var, associate_keypoint_heads.0.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.0.deconv_layers.3.weight, associate_keypoint_heads.0.deconv_layers.4.weight, associate_keypoint_heads.0.deconv_layers.4.bias, associate_keypoint_heads.0.deconv_layers.4.running_mean, associate_keypoint_heads.0.deconv_layers.4.running_var, associate_keypoint_heads.0.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.0.final_layer.weight, associate_keypoint_heads.0.final_layer.bias, associate_keypoint_heads.1.deconv_layers.0.weight, associate_keypoint_heads.1.deconv_layers.1.weight, associate_keypoint_heads.1.deconv_layers.1.bias, associate_keypoint_heads.1.deconv_layers.1.running_mean, associate_keypoint_heads.1.deconv_layers.1.running_var, associate_keypoint_heads.1.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.1.deconv_layers.3.weight, associate_keypoint_heads.1.deconv_layers.4.weight, associate_keypoint_heads.1.deconv_layers.4.bias, associate_keypoint_heads.1.deconv_layers.4.running_mean, associate_keypoint_heads.1.deconv_layers.4.running_var, associate_keypoint_heads.1.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.1.final_layer.weight, associate_keypoint_heads.1.final_layer.bias, associate_keypoint_heads.2.deconv_layers.0.weight, associate_keypoint_heads.2.deconv_layers.1.weight, associate_keypoint_heads.2.deconv_layers.1.bias, associate_keypoint_heads.2.deconv_layers.1.running_mean, associate_keypoint_heads.2.deconv_layers.1.running_var, associate_keypoint_heads.2.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.2.deconv_layers.3.weight, associate_keypoint_heads.2.deconv_layers.4.weight, associate_keypoint_heads.2.deconv_layers.4.bias, associate_keypoint_heads.2.deconv_layers.4.running_mean, associate_keypoint_heads.2.deconv_layers.4.running_var, associate_keypoint_heads.2.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.2.final_layer.weight, associate_keypoint_heads.2.final_layer.bias, associate_keypoint_heads.3.deconv_layers.0.weight, associate_keypoint_heads.3.deconv_layers.1.weight, associate_keypoint_heads.3.deconv_layers.1.bias, associate_keypoint_heads.3.deconv_layers.1.running_mean, associate_keypoint_heads.3.deconv_layers.1.running_var, associate_keypoint_heads.3.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.3.deconv_layers.3.weight, associate_keypoint_heads.3.deconv_layers.4.weight, associate_keypoint_heads.3.deconv_layers.4.bias, associate_keypoint_heads.3.deconv_layers.4.running_mean, associate_keypoint_heads.3.deconv_layers.4.running_var, associate_keypoint_heads.3.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.3.final_layer.weight, associate_keypoint_heads.3.final_layer.bias, associate_keypoint_heads.4.deconv_layers.0.weight, associate_keypoint_heads.4.deconv_layers.1.weight, associate_keypoint_heads.4.deconv_layers.1.bias, associate_keypoint_heads.4.deconv_layers.1.running_mean, associate_keypoint_heads.4.deconv_layers.1.running_var, associate_keypoint_heads.4.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.4.deconv_layers.3.weight, associate_keypoint_heads.4.deconv_layers.4.weight, associate_keypoint_heads.4.deconv_layers.4.bias, associate_keypoint_heads.4.deconv_layers.4.running_mean, associate_keypoint_heads.4.deconv_layers.4.running_var, associate_keypoint_heads.4.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.4.final_layer.weight, associate_keypoint_heads.4.final_layer.bias, blocks.0.mlp.experts.0.weight, blocks.0.mlp.experts.0.bias, blocks.0.mlp.experts.1.weight, blocks.0.mlp.experts.1.bias, blocks.0.mlp.experts.2.weight, blocks.0.mlp.experts.2.bias, blocks.0.mlp.experts.3.weight, blocks.0.mlp.experts.3.bias, blocks.0.mlp.experts.4.weight, blocks.0.mlp.experts.4.bias, blocks.0.mlp.experts.5.weight, blocks.0.mlp.experts.5.bias, blocks.1.mlp.experts.0.weight, blocks.1.mlp.experts.0.bias, blocks.1.mlp.experts.1.weight, blocks.1.mlp.experts.1.bias, blocks.1.mlp.experts.2.weight, blocks.1.mlp.experts.2.bias, blocks.1.mlp.experts.3.weight, blocks.1.mlp.experts.3.bias, blocks.1.mlp.experts.4.weight, blocks.1.mlp.experts.4.bias, blocks.1.mlp.experts.5.weight, blocks.1.mlp.experts.5.bias, blocks.2.mlp.experts.0.weight, blocks.2.mlp.experts.0.bias, blocks.2.mlp.experts.1.weight, blocks.2.mlp.experts.1.bias, blocks.2.mlp.experts.2.weight, blocks.2.mlp.experts.2.bias, blocks.2.mlp.experts.3.weight, blocks.2.mlp.experts.3.bias, blocks.2.mlp.experts.4.weight, blocks.2.mlp.experts.4.bias, blocks.2.mlp.experts.5.weight, blocks.2.mlp.experts.5.bias, blocks.3.mlp.experts.0.weight, blocks.3.mlp.experts.0.bias, blocks.3.mlp.experts.1.weight, blocks.3.mlp.experts.1.bias, blocks.3.mlp.experts.2.weight, blocks.3.mlp.experts.2.bias, blocks.3.mlp.experts.3.weight, blocks.3.mlp.experts.3.bias, blocks.3.mlp.experts.4.weight, blocks.3.mlp.experts.4.bias, blocks.3.mlp.experts.5.weight, blocks.3.mlp.experts.5.bias, blocks.4.mlp.experts.0.weight, blocks.4.mlp.experts.0.bias, blocks.4.mlp.experts.1.weight, blocks.4.mlp.experts.1.bias, blocks.4.mlp.experts.2.weight, blocks.4.mlp.experts.2.bias, blocks.4.mlp.experts.3.weight, blocks.4.mlp.experts.3.bias, blocks.4.mlp.experts.4.weight, blocks.4.mlp.experts.4.bias, blocks.4.mlp.experts.5.weight, blocks.4.mlp.experts.5.bias, blocks.5.mlp.experts.0.weight, blocks.5.mlp.experts.0.bias, blocks.5.mlp.experts.1.weight, blocks.5.mlp.experts.1.bias, blocks.5.mlp.experts.2.weight, blocks.5.mlp.experts.2.bias, blocks.5.mlp.experts.3.weight, blocks.5.mlp.experts.3.bias, blocks.5.mlp.experts.4.weight, blocks.5.mlp.experts.4.bias, blocks.5.mlp.experts.5.weight, blocks.5.mlp.experts.5.bias, blocks.6.mlp.experts.0.weight, blocks.6.mlp.experts.0.bias, blocks.6.mlp.experts.1.weight, blocks.6.mlp.experts.1.bias, blocks.6.mlp.experts.2.weight, blocks.6.mlp.experts.2.bias, blocks.6.mlp.experts.3.weight, blocks.6.mlp.experts.3.bias, blocks.6.mlp.experts.4.weight, blocks.6.mlp.experts.4.bias, blocks.6.mlp.experts.5.weight, blocks.6.mlp.experts.5.bias, blocks.7.mlp.experts.0.weight, blocks.7.mlp.experts.0.bias, blocks.7.mlp.experts.1.weight, blocks.7.mlp.experts.1.bias, blocks.7.mlp.experts.2.weight, blocks.7.mlp.experts.2.bias, blocks.7.mlp.experts.3.weight, blocks.7.mlp.experts.3.bias, blocks.7.mlp.experts.4.weight, blocks.7.mlp.experts.4.bias, blocks.7.mlp.experts.5.weight, blocks.7.mlp.experts.5.bias, blocks.8.mlp.experts.0.weight, blocks.8.mlp.experts.0.bias, blocks.8.mlp.experts.1.weight, blocks.8.mlp.experts.1.bias, blocks.8.mlp.experts.2.weight, blocks.8.mlp.experts.2.bias, blocks.8.mlp.experts.3.weight, blocks.8.mlp.experts.3.bias, blocks.8.mlp.experts.4.weight, blocks.8.mlp.experts.4.bias, blocks.8.mlp.experts.5.weight, blocks.8.mlp.experts.5.bias, blocks.9.mlp.experts.0.weight, blocks.9.mlp.experts.0.bias, blocks.9.mlp.experts.1.weight, blocks.9.mlp.experts.1.bias, blocks.9.mlp.experts.2.weight, blocks.9.mlp.experts.2.bias, blocks.9.mlp.experts.3.weight, blocks.9.mlp.experts.3.bias, blocks.9.mlp.experts.4.weight, blocks.9.mlp.experts.4.bias, blocks.9.mlp.experts.5.weight, blocks.9.mlp.experts.5.bias, blocks.10.mlp.experts.0.weight, blocks.10.mlp.experts.0.bias, blocks.10.mlp.experts.1.weight, blocks.10.mlp.experts.1.bias, blocks.10.mlp.experts.2.weight, blocks.10.mlp.experts.2.bias, blocks.10.mlp.experts.3.weight, blocks.10.mlp.experts.3.bias, blocks.10.mlp.experts.4.weight, blocks.10.mlp.experts.4.bias, blocks.10.mlp.experts.5.weight, blocks.10.mlp.experts.5.bias, blocks.11.mlp.experts.0.weight, blocks.11.mlp.experts.0.bias, blocks.11.mlp.experts.1.weight, blocks.11.mlp.experts.1.bias, blocks.11.mlp.experts.2.weight, blocks.11.mlp.experts.2.bias, blocks.11.mlp.experts.3.weight, blocks.11.mlp.experts.3.bias, blocks.11.mlp.experts.4.weight, blocks.11.mlp.experts.4.bias, blocks.11.mlp.experts.5.weight, blocks.11.mlp.experts.5.bias
+
+missing keys in source state_dict: fisheye2sphere.patches_2d
+
+Position embedding shape matches (torch.Size([1, 193, 768])), skipping interpolation.
+WARNING:root:The model and loaded state dict do not match exactly
+
+size mismatch for blocks.0.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.0.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.1.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.1.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.2.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.2.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.3.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.3.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.4.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.4.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.5.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.5.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.6.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.6.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.7.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.7.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.8.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.8.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.9.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.9.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.10.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.10.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+size mismatch for blocks.11.mlp.fc2.weight: copying a param with shape torch.Size([576, 3072]) from checkpoint, the shape in current model is torch.Size([768, 3072]).
+size mismatch for blocks.11.mlp.fc2.bias: copying a param with shape torch.Size([576]) from checkpoint, the shape in current model is torch.Size([768]).
+unexpected key in source state_dict: associate_keypoint_heads.0.deconv_layers.0.weight, associate_keypoint_heads.0.deconv_layers.1.weight, associate_keypoint_heads.0.deconv_layers.1.bias, associate_keypoint_heads.0.deconv_layers.1.running_mean, associate_keypoint_heads.0.deconv_layers.1.running_var, associate_keypoint_heads.0.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.0.deconv_layers.3.weight, associate_keypoint_heads.0.deconv_layers.4.weight, associate_keypoint_heads.0.deconv_layers.4.bias, associate_keypoint_heads.0.deconv_layers.4.running_mean, associate_keypoint_heads.0.deconv_layers.4.running_var, associate_keypoint_heads.0.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.0.final_layer.weight, associate_keypoint_heads.0.final_layer.bias, associate_keypoint_heads.1.deconv_layers.0.weight, associate_keypoint_heads.1.deconv_layers.1.weight, associate_keypoint_heads.1.deconv_layers.1.bias, associate_keypoint_heads.1.deconv_layers.1.running_mean, associate_keypoint_heads.1.deconv_layers.1.running_var, associate_keypoint_heads.1.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.1.deconv_layers.3.weight, associate_keypoint_heads.1.deconv_layers.4.weight, associate_keypoint_heads.1.deconv_layers.4.bias, associate_keypoint_heads.1.deconv_layers.4.running_mean, associate_keypoint_heads.1.deconv_layers.4.running_var, associate_keypoint_heads.1.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.1.final_layer.weight, associate_keypoint_heads.1.final_layer.bias, associate_keypoint_heads.2.deconv_layers.0.weight, associate_keypoint_heads.2.deconv_layers.1.weight, associate_keypoint_heads.2.deconv_layers.1.bias, associate_keypoint_heads.2.deconv_layers.1.running_mean, associate_keypoint_heads.2.deconv_layers.1.running_var, associate_keypoint_heads.2.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.2.deconv_layers.3.weight, associate_keypoint_heads.2.deconv_layers.4.weight, associate_keypoint_heads.2.deconv_layers.4.bias, associate_keypoint_heads.2.deconv_layers.4.running_mean, associate_keypoint_heads.2.deconv_layers.4.running_var, associate_keypoint_heads.2.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.2.final_layer.weight, associate_keypoint_heads.2.final_layer.bias, associate_keypoint_heads.3.deconv_layers.0.weight, associate_keypoint_heads.3.deconv_layers.1.weight, associate_keypoint_heads.3.deconv_layers.1.bias, associate_keypoint_heads.3.deconv_layers.1.running_mean, associate_keypoint_heads.3.deconv_layers.1.running_var, associate_keypoint_heads.3.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.3.deconv_layers.3.weight, associate_keypoint_heads.3.deconv_layers.4.weight, associate_keypoint_heads.3.deconv_layers.4.bias, associate_keypoint_heads.3.deconv_layers.4.running_mean, associate_keypoint_heads.3.deconv_layers.4.running_var, associate_keypoint_heads.3.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.3.final_layer.weight, associate_keypoint_heads.3.final_layer.bias, associate_keypoint_heads.4.deconv_layers.0.weight, associate_keypoint_heads.4.deconv_layers.1.weight, associate_keypoint_heads.4.deconv_layers.1.bias, associate_keypoint_heads.4.deconv_layers.1.running_mean, associate_keypoint_heads.4.deconv_layers.1.running_var, associate_keypoint_heads.4.deconv_layers.1.num_batches_tracked, associate_keypoint_heads.4.deconv_layers.3.weight, associate_keypoint_heads.4.deconv_layers.4.weight, associate_keypoint_heads.4.deconv_layers.4.bias, associate_keypoint_heads.4.deconv_layers.4.running_mean, associate_keypoint_heads.4.deconv_layers.4.running_var, associate_keypoint_heads.4.deconv_layers.4.num_batches_tracked, associate_keypoint_heads.4.final_layer.weight, associate_keypoint_heads.4.final_layer.bias, blocks.0.mlp.experts.0.weight, blocks.0.mlp.experts.0.bias, blocks.0.mlp.experts.1.weight, blocks.0.mlp.experts.1.bias, blocks.0.mlp.experts.2.weight, blocks.0.mlp.experts.2.bias, blocks.0.mlp.experts.3.weight, blocks.0.mlp.experts.3.bias, blocks.0.mlp.experts.4.weight, blocks.0.mlp.experts.4.bias, blocks.0.mlp.experts.5.weight, blocks.0.mlp.experts.5.bias, blocks.1.mlp.experts.0.weight, blocks.1.mlp.experts.0.bias, blocks.1.mlp.experts.1.weight, blocks.1.mlp.experts.1.bias, blocks.1.mlp.experts.2.weight, blocks.1.mlp.experts.2.bias, blocks.1.mlp.experts.3.weight, blocks.1.mlp.experts.3.bias, blocks.1.mlp.experts.4.weight, blocks.1.mlp.experts.4.bias, blocks.1.mlp.experts.5.weight, blocks.1.mlp.experts.5.bias, blocks.2.mlp.experts.0.weight, blocks.2.mlp.experts.0.bias, blocks.2.mlp.experts.1.weight, blocks.2.mlp.experts.1.bias, blocks.2.mlp.experts.2.weight, blocks.2.mlp.experts.2.bias, blocks.2.mlp.experts.3.weight, blocks.2.mlp.experts.3.bias, blocks.2.mlp.experts.4.weight, blocks.2.mlp.experts.4.bias, blocks.2.mlp.experts.5.weight, blocks.2.mlp.experts.5.bias, blocks.3.mlp.experts.0.weight, blocks.3.mlp.experts.0.bias, blocks.3.mlp.experts.1.weight, blocks.3.mlp.experts.1.bias, blocks.3.mlp.experts.2.weight, blocks.3.mlp.experts.2.bias, blocks.3.mlp.experts.3.weight, blocks.3.mlp.experts.3.bias, blocks.3.mlp.experts.4.weight, blocks.3.mlp.experts.4.bias, blocks.3.mlp.experts.5.weight, blocks.3.mlp.experts.5.bias, blocks.4.mlp.experts.0.weight, blocks.4.mlp.experts.0.bias, blocks.4.mlp.experts.1.weight, blocks.4.mlp.experts.1.bias, blocks.4.mlp.experts.2.weight, blocks.4.mlp.experts.2.bias, blocks.4.mlp.experts.3.weight, blocks.4.mlp.experts.3.bias, blocks.4.mlp.experts.4.weight, blocks.4.mlp.experts.4.bias, blocks.4.mlp.experts.5.weight, blocks.4.mlp.experts.5.bias, blocks.5.mlp.experts.0.weight, blocks.5.mlp.experts.0.bias, blocks.5.mlp.experts.1.weight, blocks.5.mlp.experts.1.bias, blocks.5.mlp.experts.2.weight, blocks.5.mlp.experts.2.bias, blocks.5.mlp.experts.3.weight, blocks.5.mlp.experts.3.bias, blocks.5.mlp.experts.4.weight, blocks.5.mlp.experts.4.bias, blocks.5.mlp.experts.5.weight, blocks.5.mlp.experts.5.bias, blocks.6.mlp.experts.0.weight, blocks.6.mlp.experts.0.bias, blocks.6.mlp.experts.1.weight, blocks.6.mlp.experts.1.bias, blocks.6.mlp.experts.2.weight, blocks.6.mlp.experts.2.bias, blocks.6.mlp.experts.3.weight, blocks.6.mlp.experts.3.bias, blocks.6.mlp.experts.4.weight, blocks.6.mlp.experts.4.bias, blocks.6.mlp.experts.5.weight, blocks.6.mlp.experts.5.bias, blocks.7.mlp.experts.0.weight, blocks.7.mlp.experts.0.bias, blocks.7.mlp.experts.1.weight, blocks.7.mlp.experts.1.bias, blocks.7.mlp.experts.2.weight, blocks.7.mlp.experts.2.bias, blocks.7.mlp.experts.3.weight, blocks.7.mlp.experts.3.bias, blocks.7.mlp.experts.4.weight, blocks.7.mlp.experts.4.bias, blocks.7.mlp.experts.5.weight, blocks.7.mlp.experts.5.bias, blocks.8.mlp.experts.0.weight, blocks.8.mlp.experts.0.bias, blocks.8.mlp.experts.1.weight, blocks.8.mlp.experts.1.bias, blocks.8.mlp.experts.2.weight, blocks.8.mlp.experts.2.bias, blocks.8.mlp.experts.3.weight, blocks.8.mlp.experts.3.bias, blocks.8.mlp.experts.4.weight, blocks.8.mlp.experts.4.bias, blocks.8.mlp.experts.5.weight, blocks.8.mlp.experts.5.bias, blocks.9.mlp.experts.0.weight, blocks.9.mlp.experts.0.bias, blocks.9.mlp.experts.1.weight, blocks.9.mlp.experts.1.bias, blocks.9.mlp.experts.2.weight, blocks.9.mlp.experts.2.bias, blocks.9.mlp.experts.3.weight, blocks.9.mlp.experts.3.bias, blocks.9.mlp.experts.4.weight, blocks.9.mlp.experts.4.bias, blocks.9.mlp.experts.5.weight, blocks.9.mlp.experts.5.bias, blocks.10.mlp.experts.0.weight, blocks.10.mlp.experts.0.bias, blocks.10.mlp.experts.1.weight, blocks.10.mlp.experts.1.bias, blocks.10.mlp.experts.2.weight, blocks.10.mlp.experts.2.bias, blocks.10.mlp.experts.3.weight, blocks.10.mlp.experts.3.bias, blocks.10.mlp.experts.4.weight, blocks.10.mlp.experts.4.bias, blocks.10.mlp.experts.5.weight, blocks.10.mlp.experts.5.bias, blocks.11.mlp.experts.0.weight, blocks.11.mlp.experts.0.bias, blocks.11.mlp.experts.1.weight, blocks.11.mlp.experts.1.bias, blocks.11.mlp.experts.2.weight, blocks.11.mlp.experts.2.bias, blocks.11.mlp.experts.3.weight, blocks.11.mlp.experts.3.bias, blocks.11.mlp.experts.4.weight, blocks.11.mlp.experts.4.bias, blocks.11.mlp.experts.5.weight, blocks.11.mlp.experts.5.bias
+
+missing keys in source state_dict: task_tokens
+
+INFO:root:Initialized 2 task tokens with shape torch.Size([1, 2, 768])
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+shared_mlp.0.weight - torch.Size([512, 768]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.0.bias - torch.Size([512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.3.weight - torch.Size([512, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.3.bias - torch.Size([512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shape_head.weight - torch.Size([10, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shape_head.bias - torch.Size([10]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+body_joint_head.weight - torch.Size([87, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+body_joint_head.bias - torch.Size([87]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+left_hand_joint_head.weight - torch.Size([48, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+left_hand_joint_head.bias - torch.Size([48]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+right_hand_joint_head.weight - torch.Size([48, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+right_hand_joint_head.bias - torch.Size([48]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+
+Calling model.init_weights()...
+INFO:root:Initialized 2 task tokens with shape torch.Size([1, 2, 768])
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+ego_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+third_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+task_type_embed - torch.Size([1, 1, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.0.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.1.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_weight - torch.Size([2304, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.in_proj_bias - torch.Size([2304]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.weight - torch.Size([768, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.self_attn.out_proj.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.weight - torch.Size([3072, 768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear1.bias - torch.Size([3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.weight - torch.Size([768, 3072]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.linear2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm1.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.layers.2.norm2.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.weight - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+transformer.norm.bias - torch.Size([768]): 
+The value is the same before and after calling `init_weights` of CrossViewFusion  
+ 
+INFO:mmcv:
+shared_mlp.0.weight - torch.Size([512, 768]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.0.bias - torch.Size([512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.3.weight - torch.Size([512, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shared_mlp.3.bias - torch.Size([512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shape_head.weight - torch.Size([10, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+shape_head.bias - torch.Size([10]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+body_joint_head.weight - torch.Size([87, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+body_joint_head.bias - torch.Size([87]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+left_hand_joint_head.weight - torch.Size([48, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+left_hand_joint_head.bias - torch.Size([48]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+right_hand_joint_head.weight - torch.Size([48, 512]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+INFO:mmcv:
+right_hand_joint_head.bias - torch.Size([48]): 
+The value is the same before and after calling `init_weights` of BodyJointNet  
+ 
+
+==================================================
+VERIFICATION GUIDE
+==================================================
+1. Check the logs above for 'load checkpoint from ...'
+2. For Hand Backbones (loaded during Build):
+   - Look for loading from '.../vitformer_base_joint_converted_v2.pth'
+   - Ensure NO 'missing keys' warnings for 'blocks.X', 'patch_embed', etc.
+3. For POV/Third Backbones (loaded during init_weights):
+   - Look for loading from '.../vitpose_base_wholebody_stripped.pth'
+   - Ensure NO 'missing keys' warnings.
+==================================================
+

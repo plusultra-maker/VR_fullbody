@@ -1,0 +1,7 @@
+Position interpolate from 16x12 to 16x16
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+Position interpolate from 16x12 to 8x8
+📂 Loading dual-view annotations from: /home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1127/train.pkl
+   ✅ Loaded 136067 dual-view samples

@@ -583,12 +583,19 @@ class BedlamDualViewDataset(Dataset):
             if not isinstance(gt_joints_right_hand, np.ndarray):
                 gt_joints_right_hand = np.array(gt_joints_right_hand) if len(gt_joints_right_hand) > 0 else np.array([])
             
+            # ⭐ NEW: Ensure body joints are arrays
+            if not isinstance(pred_joints_body, np.ndarray):
+                pred_joints_body = np.array(pred_joints_body) if len(pred_joints_body) > 0 else np.array([])
+            if not isinstance(gt_joints_body, np.ndarray):
+                gt_joints_body = np.array(gt_joints_body) if len(gt_joints_body) > 0 else np.array([])
+
             self._save_predictions_for_visualization(
                 outputs, save_dir, num_samples,
                 pred_joints_mo2cap2, gt_joints_mo2cap2,
                 pred_joints_wholebody, gt_joints_wholebody,
                 pred_joints_left_hand, gt_joints_left_hand,
-                pred_joints_right_hand, gt_joints_right_hand
+                pred_joints_right_hand, gt_joints_right_hand,
+                pred_joints_body, gt_joints_body  # Pass body joints
             )
         
         return eval_results
@@ -597,7 +604,8 @@ class BedlamDualViewDataset(Dataset):
                                            pred_mo2cap2, gt_mo2cap2,
                                            pred_wholebody, gt_wholebody,
                                            pred_left_hand, gt_left_hand,
-                                           pred_right_hand, gt_right_hand):
+                                           pred_right_hand, gt_right_hand,
+                                           pred_body=None, gt_body=None):
         """
         保存随机样本的预测结果用于可视化
         
@@ -609,6 +617,7 @@ class BedlamDualViewDataset(Dataset):
             pred_wholebody, gt_wholebody: Wholebody关节预测和GT (numpy arrays)
             pred_left_hand, gt_left_hand: 左手local关节预测和GT (numpy arrays)
             pred_right_hand, gt_right_hand: 右手local关节预测和GT (numpy arrays)
+            pred_body, gt_body: Body关节预测和GT (numpy arrays)
         """
         import os
         import pickle
@@ -618,7 +627,7 @@ class BedlamDualViewDataset(Dataset):
         
         # 确定总样本数（使用所有非空列表的最大长度）
         total_samples = 0
-        for arr_list in [pred_mo2cap2, pred_wholebody, pred_left_hand, pred_right_hand]:
+        for arr_list in [pred_mo2cap2, pred_wholebody, pred_left_hand, pred_right_hand, pred_body]:
             if isinstance(arr_list, np.ndarray) and arr_list.ndim > 0 and len(arr_list) > 0:
                 total_samples = max(total_samples, len(arr_list))
         
@@ -689,6 +698,14 @@ class BedlamDualViewDataset(Dataset):
                 if idx < len(gt_right_hand):
                     sample_data['gt_joints_right_hand'] = gt_right_hand[idx]
             
+            # ⭐ Body joints (29 joints) - 添加边界检查
+            if pred_body is not None and isinstance(pred_body, np.ndarray) and pred_body.ndim > 0:
+                if idx < len(pred_body):
+                    sample_data['pred_joints_body'] = pred_body[idx]
+            if gt_body is not None and isinstance(gt_body, np.ndarray) and gt_body.ndim > 0:
+                if idx < len(gt_body):
+                    sample_data['gt_joints_body'] = gt_body[idx]
+
             # SMPLX参数（从outputs中提取）
             sample_counter = 0
             found = False
