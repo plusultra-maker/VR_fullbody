@@ -46,4 +46,30 @@ class BedlamDualViewHandDataset(BedlamDualViewDataset):
         else:
             result['bbox_ego_right_hand'] = None
             
+        # Hand Visibility (3rd View)
+        if 'left_hand_visibility_3rd' in data:
+            result['left_hand_visibility_3rd'] = np.array([data['left_hand_visibility_3rd']], dtype=np.float32)
+        else:
+            result['left_hand_visibility_3rd'] = np.array([1.0], dtype=np.float32)
+            print("Warning: left_hand_visibility_3rd not found, defaulting to 1.0")
+            
+        if 'right_hand_visibility_3rd' in data:
+            result['right_hand_visibility_3rd'] = np.array([data['right_hand_visibility_3rd']], dtype=np.float32)
+        else:
+            result['right_hand_visibility_3rd'] = np.array([1.0], dtype=np.float32)
+            print("Warning: right_hand_visibility_3rd not found, defaulting to 1.0")
+            
+        # Hand Visibility (Ego View)
+        if 'left_hand_visibility_ego' in data:
+            result['left_hand_visibility_ego'] = np.array([data['left_hand_visibility_ego']], dtype=np.float32)
+        else:
+            result['left_hand_visibility_ego'] = np.array([1.0], dtype=np.float32)
+            print("Warning: left_hand_visibility_ego not found, defaulting to 1.0")
+            
+        if 'right_hand_visibility_ego' in data:
+            result['right_hand_visibility_ego'] = np.array([data['right_hand_visibility_ego']], dtype=np.float32)
+        else:
+            result['right_hand_visibility_ego'] = np.array([1.0], dtype=np.float32)
+            print("Warning: right_hand_visibility_ego not found, defaulting to 1.0")
+            
         return result

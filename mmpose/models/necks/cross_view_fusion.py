@@ -146,7 +146,7 @@ class CrossViewFusion(BaseModule):
                 nn.init.constant_(module.bias, 0)
                 nn.init.constant_(module.weight, 1.0)
     
-    def forward(self, ego_tokens, third_tokens, task_tokens):
+    def forward(self, ego_tokens, third_tokens, task_tokens, ego_visibility=None, third_visibility=None):
         """
         Forward pass of cross-view fusion.
         
@@ -154,6 +154,8 @@ class CrossViewFusion(BaseModule):
             ego_tokens (Tensor): POV features (B, N_ego, D)
             third_tokens (Tensor): 3rd view features (B, N_3rd, D)
             task_tokens (Tensor): Task query tokens (B, N_task, D)
+            ego_visibility (Tensor, optional): Visibility score for ego view (B, 1). Default: None
+            third_visibility (Tensor, optional): Visibility score for 3rd view (B, 1). Default: None
         
         Returns:
             Tensor: Fused task tokens (B, N_task, D)
@@ -162,6 +164,41 @@ class CrossViewFusion(BaseModule):
         N_ego = ego_tokens.shape[1]
         N_3rd = third_tokens.shape[1]
         N_task = task_tokens.shape[1]
+        device = ego_tokens.device
+        
+        # ⭐ Visibility Masking (Hard Attention Masking)
+        # Instead of scaling tokens, we mask them out in attention if visibility is 0.
+        # This is more stable and efficient than soft scaling.
+        
+        # Initialize masks (False = Visible/Not Masked)
+        # Shape: (B, N)
+        
+        # 1. Ego Mask
+        if ego_visibility is not None:
+            # Mask if visibility is effectively 0 (e.g. < 0.01)
+            # ego_visibility: (B, 1)
+            is_ego_occluded = (ego_visibility < 1e-3).view(B, 1)
+            ego_mask = is_ego_occluded.expand(B, N_ego)
+        else:
+            ego_mask = torch.zeros((B, N_ego), dtype=torch.bool, device=device)
+            
+        # 2. Third Mask
+        if third_visibility is not None:
+            is_third_occluded = (third_visibility < 1e-3).view(B, 1)
+            third_mask = is_third_occluded.expand(B, N_3rd)
+        else:
+            third_mask = torch.zeros((B, N_3rd), dtype=torch.bool, device=device)
+            
+        # 3. Task Mask (Always visible)
+        task_mask = torch.zeros((B, N_task), dtype=torch.bool, device=device)
+        
+        # Concatenate masks: [ego | third | task]
+        # src_key_padding_mask: (B, S), True means masked (ignored)
+        key_padding_mask = torch.cat([ego_mask, third_mask, task_mask], dim=1)
+        
+        # Optimization: If no masking is needed (all False), pass None
+        if not key_padding_mask.any():
+            key_padding_mask = None
         
         # ⭐ 添加可学习的view/type embeddings来区分token来源
         # 通过广播机制，每个视角的所有tokens共享同一个type embedding
@@ -184,7 +221,7 @@ class CrossViewFusion(BaseModule):
         # - Task tokens to query features from both ego and 3rd views
         # - Ego and 3rd tokens to exchange information
         # - All tokens to be contextualized with respect to each other
-        fused = self.transformer(all_tokens)  # (B, N_ego + N_3rd + N_task, D)
+        fused = self.transformer(all_tokens, src_key_padding_mask=key_padding_mask)  # (B, N_ego + N_3rd + N_task, D)
         
         # 3. Extract fused task tokens (last N_task positions)
         # These tokens now contain aggregated information from both views

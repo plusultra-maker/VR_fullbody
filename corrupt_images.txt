@@ -1,0 +1,2 @@
+/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_ego/rp_full_seq_1000_seq_000018_frame_0106_ego.png
+/home/boyang_intern/VR_fullbody/data/bedlam_dual/images_ego/rp_full_seq_1000_seq_000000_frame_0093_ego.png

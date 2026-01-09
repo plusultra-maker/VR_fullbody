@@ -51,6 +51,10 @@ BEDLAM Dual-View数据预处理脚本（含Bbox预计算和2D关节GT计算）
             'global_orient_6d': (6,),  # ⭐ global_orient的6D连续旋转表示
             'body_pose_6d': (126,),    # ⭐ body_pose的6D连续旋转表示（21个关节*6维）
             'joints_2d_3rd': (55, 2),  # ⭐⭐ 3rd view的2D关节位置GT (像素坐标，不可见关节为[-1, -1])
+            'left_hand_visibility_3rd': float, # ⭐ 3rd view左手可见性 (0.0-1.0)
+            'right_hand_visibility_3rd': float, # ⭐ 3rd view右手可见性 (0.0-1.0)
+            'left_hand_visibility_ego': float, # ⭐ Ego view左手可见性 (0.0-1.0)
+            'right_hand_visibility_ego': float, # ⭐ Ego view右手可见性 (0.0-1.0)
         },
         ...
     ]
@@ -255,6 +259,190 @@ def project_pinhole_ego(joints_cam, hfov_deg=90, img_w=1024, img_h=1024):
             joints_2d[i] = [u, v]
             
     return joints_2d
+
+def compute_hand_visibility(
+    vertices,           # (10475, 3)
+    joints_3d,          # (127, 3)
+    # 3rd View Params
+    init_position,      # (3,)
+    init_yaw,           # float
+    camera_hfov,        # float
+    R_yaw_inv,          # scipy.spatial.transform.Rotation (inverse of yaw rotation)
+    transl,             # (3,) translation to subtract before un-rotating
+    # Ego View Params
+    R_w2c_ego,          # (3, 3)
+    T_w2c_ego,          # (3,)
+    ego_img_w, ego_img_h,
+    # Config
+    sample_ratio=0.9,
+    dist_thresh_2d=7.0, # pixels
+    depth_thresh=0.15 # meters
+):
+    """
+    Compute visibility ratio for hands in both views.
+    Occlusion Logic:
+    - Sample 10% of vertices.
+    - For each hand joint (Wrist + 15 fingers):
+        - Check if ANY vertex is within 10 pixels in 2D AND 8cm closer in depth.
+        - If yes, joint is occluded.
+    - Visibility = (Visible Joints) / (Total Valid Joints)
+    """
+    # 1. Sample vertices
+    num_verts = vertices.shape[0]
+    num_samples = int(num_verts * sample_ratio)
+    # Use fixed seed for reproducibility per frame (optional, but good for debug)
+    # np.random.seed(42) 
+    sample_indices = np.random.choice(num_verts, num_samples, replace=False)
+    sampled_verts = vertices[sample_indices]
+    
+    # Define hand joints indices (SMPLX)
+    # Left Hand: Wrist(20) + 15 fingers (25-39)
+    # Right Hand: Wrist(21) + 15 fingers (40-54)
+    left_hand_indices = [20] + list(range(25, 40))
+    right_hand_indices = [21] + list(range(40, 55))
+    
+    # =========================================================
+    # 3rd View Visibility
+    # =========================================================
+    vis_3rd = {'left': 0.0, 'right': 0.0}
+    mask_3rd = {} # Store per-joint visibility (True=Visible)
+    
+    if init_position is not None and R_yaw_inv is not None:
+        try:
+            # Un-rotate vertices and joints for 3rd view projection pipeline
+            # Vertices
+            verts_local = sampled_verts - transl
+            verts_unrotated = R_yaw_inv.apply(verts_local) + transl
+            
+            # Joints
+            joints_local = joints_3d - transl
+            joints_unrotated = R_yaw_inv.apply(joints_local) + transl
+            
+            # Project to Camera Coords (we need depth Z)
+            # Reuse helper functions but break them down to get Z
+            
+            # World Coords
+            verts_world = compute_3rd_view_world_coords(verts_unrotated, init_position, init_yaw)
+            joints_world = compute_3rd_view_world_coords(joints_unrotated, init_position, init_yaw)
+            
+            # Camera Coords
+            camera_pos_3rd = np.array([0.0, 0.0, 1.00])
+            verts_cam = world_to_camera_coords_3rd(verts_world, camera_pos_3rd)
+            joints_cam = world_to_camera_coords_3rd(joints_world, camera_pos_3rd)
+            
+            # 2D Projection
+            verts_2d = project_camera_to_image_3rd(verts_cam, camera_hfov, 1280, 720)
+            joints_2d = project_camera_to_image_3rd(joints_cam, camera_hfov, 1280, 720)
+            
+            # Check Occlusion
+            for hand_name, indices in [('left', left_hand_indices), ('right', right_hand_indices)]:
+                visible_count = 0
+                total_count = 0
+                mask_3rd[hand_name] = {}
+                
+                for j_idx in indices:
+                    j_2d = joints_2d[j_idx]
+                    j_z = joints_cam[j_idx, 2] # Depth
+                    
+                    # Skip if joint itself is invalid (behind camera or out of view)
+                    if j_2d[0] == -1:
+                        mask_3rd[hand_name][j_idx] = False # Invalid is treated as not visible
+                        continue
+                    
+                    total_count += 1
+                    
+                    # Check against all sampled vertices
+                    # Condition: dist_2d < 10px AND v_z < j_z - 0.08
+                    
+                    # Filter valid vertices (z > 0)
+                    valid_mask = verts_2d[:, 0] != -1
+                    v_2d_valid = verts_2d[valid_mask]
+                    v_z_valid = verts_cam[valid_mask, 2]
+                    
+                    # Distance check
+                    dists = np.linalg.norm(v_2d_valid - j_2d, axis=1)
+                    
+                    # Depth check (vertex is closer by at least depth_thresh)
+                    # v_z < j_z - depth_thresh
+                    closer_mask = v_z_valid < (j_z - depth_thresh)
+                    
+                    # Occluded if ANY vertex satisfies both
+                    is_occluded = np.any((dists < dist_thresh_2d) & closer_mask)
+                    
+                    if not is_occluded:
+                        visible_count += 1
+                        mask_3rd[hand_name][j_idx] = True
+                    else:
+                        mask_3rd[hand_name][j_idx] = False
+                
+                if total_count > 0:
+                    vis_3rd[hand_name] = visible_count / total_count
+                else:
+                    vis_3rd[hand_name] = 0.0 # If no joints in view, assume 0 visibility? Or 1? 0 seems safer.
+        except Exception as e:
+            print(f"Error in 3rd view visibility: {e}")
+
+    # =========================================================
+    # Ego View Visibility
+    # =========================================================
+    vis_ego = {'left': 0.0, 'right': 0.0}
+    mask_ego = {}
+    
+    if R_w2c_ego is not None:
+        try:
+            # Transform to Camera Frame
+            # Vertices
+            verts_cam_ego = np.dot(sampled_verts, R_w2c_ego.T) + T_w2c_ego
+            # Joints
+            joints_cam_ego = np.dot(joints_3d, R_w2c_ego.T) + T_w2c_ego
+            
+            # Project to 2D (Fisheye)
+            verts_2d_ego = project_fisheye_ego(verts_cam_ego, img_w=ego_img_w, img_h=ego_img_h)
+            joints_2d_ego = project_fisheye_ego(joints_cam_ego, img_w=ego_img_w, img_h=ego_img_h)
+            
+            # Check Occlusion
+            for hand_name, indices in [('left', left_hand_indices), ('right', right_hand_indices)]:
+                visible_count = 0
+                total_count = 0
+                mask_ego[hand_name] = {}
+                
+                for j_idx in indices:
+                    j_2d = joints_2d_ego[j_idx]
+                    j_z = joints_cam_ego[j_idx, 2] # Depth (Z in optical frame)
+                    
+                    if j_2d[0] == -1:
+                        mask_ego[hand_name][j_idx] = False
+                        continue
+                    
+                    total_count += 1
+                    
+                    # Filter valid vertices
+                    valid_mask = verts_2d_ego[:, 0] != -1
+                    v_2d_valid = verts_2d_ego[valid_mask]
+                    v_z_valid = verts_cam_ego[valid_mask, 2]
+                    
+                    # Distance check
+                    dists = np.linalg.norm(v_2d_valid - j_2d, axis=1)
+                    
+                    # Depth check
+                    closer_mask = v_z_valid < (j_z - depth_thresh)
+                    
+                    is_occluded = np.any((dists < dist_thresh_2d) & closer_mask)
+                    
+                    if not is_occluded:
+                        visible_count += 1
+                        mask_ego[hand_name][j_idx] = True
+                    else:
+                        mask_ego[hand_name][j_idx] = False
+                
+                if total_count > 0:
+                    vis_ego[hand_name] = visible_count / total_count
+                else:
+                    vis_ego[hand_name] = 0.0
+        except Exception as e:
+            print(f"Error in Ego view visibility: {e}")
+
+    return vis_3rd, vis_ego, mask_3rd, mask_ego
 
 # ============================================================================
 # Bbox处理工具函数（基于SMPLer-X实现）
@@ -472,7 +660,7 @@ def compute_3rd_view_world_coords(joints_smplx, init_position, init_yaw):
     return joints_world
 
 
-def world_to_camera_coords_3rd(joints_world, camera_pos_3rd=np.array([0.0, 0.0, 1.70])):
+def world_to_camera_coords_3rd(joints_world, camera_pos_3rd=np.array([0.0, 0.0, 1.00])):
     """
     将世界坐标转换为3rd view相机坐标系
     
@@ -486,7 +674,7 @@ def world_to_camera_coords_3rd(joints_world, camera_pos_3rd=np.array([0.0, 0.0, 
     
     Args:
         joints_world: (55, 3) numpy array, 世界坐标系位置（单位：米）
-        camera_pos_3rd: (3,) numpy array, 相机位置 [X, Y, Z]（单位：米，默认 [0, 0, 1.70]）
+        camera_pos_3rd: (3,) numpy array, 相机位置 [X, Y, Z]（单位：米，默认 [0, 0, 1.00]）
     
     Returns:
         joints_camera: (55, 3) numpy array, 相机坐标系位置（单位：米）
@@ -593,7 +781,6 @@ def compute_2d_joints_3rd_view(joints_smplx, init_position, init_yaw, camera_hfo
     joints_world = compute_3rd_view_world_coords(joints_smplx, init_position, init_yaw)
     
     # 步骤4: 世界坐标 → 相机坐标
-    # camera_pos_3rd = np.array([0.0, 0.0, 1.70])  # Old value
     camera_pos_3rd = np.array([0.0, 0.0, 1.00])  # 相机固定位置（米），修正为1.0m
     joints_camera = world_to_camera_coords_3rd(joints_world, camera_pos_3rd)
     
@@ -786,13 +973,24 @@ def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda', d
     except ImportError:
         return [None] * len(img_paths)
     
-    # 批量读取图像
+    # 批量读取图像（多线程加速）
+    from concurrent.futures import ThreadPoolExecutor
+    
+    def load_image(idx_path):
+        idx, img_path = idx_path
+        if not os.path.exists(img_path):
+            return idx, None
+        img = cv2.imread(img_path)
+        return idx, img
+    
     imgs = []
     valid_indices = []
-    for idx, img_path in enumerate(img_paths):
-        if not os.path.exists(img_path):
-            continue
-        img = cv2.imread(img_path)
+    
+    # 使用24个线程并行加载图像
+    with ThreadPoolExecutor(max_workers=32) as executor:
+        results = list(executor.map(load_image, enumerate(img_paths)))
+    
+    for idx, img in results:
         if img is not None:
             imgs.append(img)
             valid_indices.append(idx)
@@ -847,10 +1045,15 @@ def detect_person_bbox_batch(detector, img_paths, conf_thr=0.5, device='cuda', d
             # 兼容 MMDet 2.x 格式（numpy arrays）
             bbox_result = result
             
-            if isinstance(bbox_result, (tuple, list)):
-                # 格式: (bbox_result_per_class, segm_result_per_class)
+            # MMDet 2.x 有两种可能的返回格式：
+            # 格式1: (bbox_result_per_class, segm_result_per_class) - tuple of length 2
+            # 格式2: bbox_result_per_class - list of length 80 (COCO classes)
+            
+            if isinstance(bbox_result, tuple) and len(bbox_result) == 2:
+                # 格式1: (bbox_result, segm_result)
                 bbox_result = bbox_result[0]
             
+            # 现在bbox_result应该是list of length 80
             # 提取person类别的bbox（COCO中类别0是person）
             if isinstance(bbox_result, (list, tuple)) and len(bbox_result) > 0:
                 person_bboxes = bbox_result[0]  # 类别0是person
@@ -1042,6 +1245,7 @@ def smplx_forward(smplx_model, smplx_params, device='cuda'):
     
     Returns:
         joints_3d: (127, 3) numpy array, SMPLX 3D关节位置（全局坐标系）
+        vertices: (10475, 3) numpy array, SMPLX 3D顶点位置（全局坐标系）
     """
     # 转换为tensor并移到设备
     def to_tensor(x):
@@ -1063,12 +1267,14 @@ def smplx_forward(smplx_model, smplx_params, device='cuda'):
         reye_pose=to_tensor(smplx_params.get('right_eye_pose', np.zeros(3))).reshape(1, -1),
         left_hand_pose=to_tensor(smplx_params.get('left_hand_pose', np.zeros(45))).reshape(1, -1),
         right_hand_pose=to_tensor(smplx_params.get('right_hand_pose', np.zeros(45))).reshape(1, -1),
-        return_verts=False,
+        return_verts=True,
         return_full_pose=False,
     )
     
     joints_3d = output.joints[0].detach().cpu().numpy()
-    return joints_3d
+    vertices = output.vertices[0].detach().cpu().numpy()
+    
+    return joints_3d, vertices
 
 
 def extract_mo2cap2_joints(smplx_joints):
@@ -1276,16 +1482,24 @@ def parse_filename(filename):
     return None
 
 
-def scan_image_pairs(pov_img_dir, third_img_dir):
+def scan_image_pairs(pov_img_dir, third_img_dir, symlink_root=None):
     """
     扫描POV和3rd图片文件夹，找到配对的图片
+    
+    Args:
+        pov_img_dir: POV图片目录
+        third_img_dir: 3rd图片目录
+        symlink_root: 如果不为None，则在此目录下创建images_ego和images_3rd子目录，并创建软链
+                      文件名将加上前缀（源目录的倒数第二层目录名）
     
     Returns:
         paired_images: list of dict
             [
                 {
-                    'pov_path': 'seq_000000_frame_0002_ego.png',
-                    '3rd_path': 'seq_000000_frame_0002_3rd.png',
+                    'pov_path': 'prefix_seq_000000_frame_0002_ego.png', # 新文件名（用于PKL）
+                    '3rd_path': 'prefix_seq_000000_frame_0002_3rd.png', # 新文件名（用于PKL）
+                    'pov_rel_path': 'seq_000000_frame_0002_ego.png',    # 原始文件名（用于读取）
+                    '3rd_rel_path': 'seq_000000_frame_0002_3rd.png',    # 原始文件名（用于读取）
                     'seq_num': '000000',
                     'frame_num': '0002'
                 },
@@ -1295,6 +1509,23 @@ def scan_image_pairs(pov_img_dir, third_img_dir):
     print("\n" + "=" * 80)
     print("🔍 扫描图片文件夹")
     print("=" * 80)
+    
+    # 确定前缀
+    # 例如: /home/boyang_intern/images/highbmi_5000/highbmi_image_ego
+    # parent: /home/boyang_intern/images/highbmi_5000
+    # name: highbmi_5000
+    prefix = ""
+    if symlink_root:
+        parent_dir = os.path.basename(os.path.dirname(os.path.normpath(pov_img_dir)))
+        prefix = f"{parent_dir}_"
+        print(f"💡 Filename prefix: {prefix}")
+        
+        # 创建目标目录
+        target_ego_dir = os.path.join(symlink_root, 'images_ego')
+        target_3rd_dir = os.path.join(symlink_root, 'images_3rd')
+        os.makedirs(target_ego_dir, exist_ok=True)
+        os.makedirs(target_3rd_dir, exist_ok=True)
+        print(f"📂 Symlink targets: \n   {target_ego_dir}\n   {target_3rd_dir}")
     
     # 扫描POV图片
     pov_images = sorted(glob.glob(os.path.join(pov_img_dir, '*.png')))
@@ -1337,11 +1568,33 @@ def scan_image_pairs(pov_img_dir, third_img_dir):
         print("❌ Error: No matched pairs found!")
         sys.exit(1)
     
-    # 构建配对列表
-    for (seq_num, frame_num) in sorted(common_keys):
+    # 构建配对列表并创建软链
+    for (seq_num, frame_num) in tqdm(sorted(common_keys), desc="Creating symlinks" if symlink_root else "Pairing images"):
+        pov_filename = pov_dict[(seq_num, frame_num)]
+        third_filename = third_dict[(seq_num, frame_num)]
+        
+        new_pov_filename = f"{prefix}{pov_filename}"
+        new_third_filename = f"{prefix}{third_filename}"
+        
+        if symlink_root:
+            # Create symlinks
+            # POV
+            src_pov = os.path.join(pov_img_dir, pov_filename)
+            dst_pov = os.path.join(target_ego_dir, new_pov_filename)
+            if not os.path.exists(dst_pov):
+                os.symlink(src_pov, dst_pov)
+                
+            # 3rd
+            src_third = os.path.join(third_img_dir, third_filename)
+            dst_third = os.path.join(target_3rd_dir, new_third_filename)
+            if not os.path.exists(dst_third):
+                os.symlink(src_third, dst_third)
+        
         paired_images.append({
-            'pov_path': pov_dict[(seq_num, frame_num)],
-            '3rd_path': third_dict[(seq_num, frame_num)],
+            'pov_path': new_pov_filename,      # New name for PKL
+            '3rd_path': new_third_filename,    # New name for PKL
+            'pov_rel_path': pov_filename,      # Original name for reading
+            '3rd_rel_path': third_filename,    # Original name for reading
             'seq_num': seq_num,
             'frame_num': frame_num,
         })
@@ -1819,17 +2072,27 @@ def process_dual_view_data_with_bbox(
     
     
     for idx, pair in enumerate(remaining_images):
-        img_path = pair['3rd_path']
+        # Use relative path for reading from source dir, but check cache with both keys if needed
+        img_path_key = pair['3rd_path'] # Key in PKL (might be prefixed)
+        img_rel_path = pair.get('3rd_rel_path', pair['3rd_path']) # Path in source dir
         
         # 检查是否有缓存的bbox
-        if existing_bbox_map and img_path in existing_bbox_map:
+        # Try both the new key (prefixed) and the original key (unprefixed)
+        cached_bbox = None
+        if existing_bbox_map:
+            if img_path_key in existing_bbox_map:
+                cached_bbox = existing_bbox_map[img_path_key]
+            elif img_rel_path in existing_bbox_map:
+                cached_bbox = existing_bbox_map[img_rel_path]
+                
+        if cached_bbox is not None:
             # 复用已有bbox
-            cached_bbox = existing_bbox_map[img_path]
             bbox_results.append(cached_bbox)
         else:
             # 需要检测
             bbox_results.append(None)
-            images_to_detect.append(os.path.join(third_img_dir, img_path))
+            # Must use relative path to read from source directory
+            images_to_detect.append(os.path.join(third_img_dir, img_rel_path))
             detect_indices.append(idx)
     
     reused_count = sum([1 for b in bbox_results if b is not None])
@@ -1910,8 +2173,24 @@ def process_dual_view_data_with_bbox(
         # 2. 如果有yaw_map，修正global_orient（正确的旋转叠加方法）
         # ⚠️ 注意：seq_num是'000000'，yaw_map的key是'seq_000000'
         seq_key = f"seq_{seq_num}"  # 添加前缀
-        if yaw_map and seq_key in yaw_map:
-            yaw_degrees = yaw_map[seq_key]
+        
+        # ⭐ 提前获取渲染参数 (init_position, init_yaw) 用于修正 transl
+        init_position = None
+        init_yaw = None
+        camera_hfov = None
+        
+        if render_params and seq_key in render_params:
+            seq_render_params = render_params[seq_key]
+            init_position = seq_render_params['init_position']
+            init_yaw = seq_render_params['yaw']
+            camera_hfov = seq_render_params['camera_hfov']
+        elif yaw_map and seq_key in yaw_map:
+            init_position = np.array([0.0, 0.0, 0.0])
+            init_yaw = yaw_map[seq_key]
+            camera_hfov = 65.470451
+            
+        if init_yaw is not None:
+            yaw_degrees = init_yaw
             yaw_offset_rad = convert_yaw_to_global_orient_y(yaw_degrees)
             
             # ✅ 正确方法：通过旋转矩阵叠加
@@ -1938,11 +2217,26 @@ def process_dual_view_data_with_bbox(
             print(f"   ⚠️  Error: Missing Yaw info for sequence seq_{seq_num}, cannot correct global_orient!")
             exit(1)
         
+        # ⭐ 修正 transl (使其与 global_orient 对齐)
+        transl_orig = seq_data['trans'][gt_frame_id].astype(np.float32)
+        if init_position is not None and init_yaw is not None:
+             # Calculate corrected translation
+             # 1. SMPLX -> Unreal (Swap YZ)
+             t_unreal = smplx_to_unreal_coords(transl_orig)
+             # 2. Apply Yaw (Left Hand Z-axis rotation)
+             t_rotated = apply_yaw_rotation_lefthand(t_unreal, init_yaw)
+             # 3. Add Init Position
+             t_world = t_rotated + init_position
+             # 4. Unreal -> SMPLX (Swap YZ back)
+             transl_corrected = smplx_to_unreal_coords(t_world) # SwapYZ is symmetric
+        else:
+             transl_corrected = transl_orig
+
         smplx_params = {
             'body_pose': poses_frame[3:66],          # (63,) 身体姿势
             'betas': seq_data['betas'].astype(np.float32),
             'global_orient': global_orient_corrected,  # ⭐ 使用修正后的global_orient
-            'transl': seq_data['trans'][gt_frame_id].astype(np.float32),
+            'transl': transl_corrected,                # ⭐ 使用修正后的transl
             'jaw_pose': poses_frame[66:69],          # (3,) 下巴姿势
             'left_eye_pose': poses_frame[69:72],     # (3,) 左眼姿势
             'right_eye_pose': poses_frame[72:75],    # (3,) 右眼姿势
@@ -1958,7 +2252,7 @@ def process_dual_view_data_with_bbox(
         # SMPLX前向传播获取3D关节
         try:
             smplx_model = smplx_models[gender]
-            joints_3d = smplx_forward(smplx_model, smplx_params, device)
+            joints_3d, vertices = smplx_forward(smplx_model, smplx_params, device)
             
             # 提取关节
             mo2cap2_joints = extract_mo2cap2_joints(joints_3d)
@@ -1978,65 +2272,34 @@ def process_dual_view_data_with_bbox(
         
         # ========== ⭐⭐ 新增：计算3rd view的2D关节位置GT ⭐⭐ ==========
         joints_2d_3rd = None
-        if render_params or yaw_map:
-            # 获取渲染参数
-            if render_params and seq_key in render_params:
-                # 优先使用render_params（包含完整信息）
-                seq_render_params = render_params[seq_key]
-                init_position = seq_render_params['init_position']  # (3,) 米
-                init_yaw = seq_render_params['yaw']  # 度数
-                camera_hfov = seq_render_params['camera_hfov']  # 度数
-            elif yaw_map and seq_key in yaw_map:
-                # 向后兼容：使用yaw_map + 默认值
-                init_position = np.array([0.0, 0.0, 0.0])  # 默认原点
-                init_yaw = yaw_map[seq_key]
-                camera_hfov = 65.470451  # 默认HFOV
-                print(f"   ⚠️  Warning: Using yaw_map (legacy mode) for {seq_key}, init_position and camera_hfov use default values!")
-            else:
-                # 缺少渲染参数，无法计算2D GT
-                print(f"   ⚠️  Warning: Missing render params for {seq_key}, cannot compute 2D joints GT!")
-                init_position = None
-                init_yaw = None
-                camera_hfov = None
-            
-            # 计算2D关节位置
-            if init_position is not None:
-                try:
-                    # 使用SMPLX FK输出的前55个关节（包含transl，全局坐标系）
-                    joints_3d_global = joints_3d[:55]  # (55, 3) numpy array
+        
+        if init_position is not None:
+            try:
+                # 使用SMPLX FK输出的前55个关节（包含transl，全局坐标系）
+                # ⭐ 此时 joints_3d 已经包含了 Yaw 和 InitPos 的修正 (通过 smplx_params)
+                joints_3d_global = joints_3d[:55]  # (55, 3)
+                
+                # 1. SMPLX -> Unreal (World Coords)
+                # 不需要再应用 Yaw 和 InitPos，因为它们已经包含在 joints_3d_global 中了
+                joints_world = smplx_to_unreal_coords(joints_3d_global)
+                
+                # 2. World -> Camera
+                camera_pos_3rd = np.array([0.0, 0.0, 1.00])
+                joints_camera = world_to_camera_coords_3rd(joints_world, camera_pos_3rd)
+                
+                # 3. Camera -> Image
+                joints_2d_3rd = project_camera_to_image_3rd(
+                    joints_camera, 
+                    camera_hfov, 
+                    image_width=1280, 
+                    image_height=720
+                )
                     
-                    # ⭐ 修复双重旋转问题：
-                    # joints_3d 已经包含了 Yaw 旋转 (因为 smplx_params 使用了 global_orient_corrected)
-                    # compute_2d_joints_3rd_view 会再次应用 Yaw 旋转
-                    # 所以我们需要先 "撤销" joints_3d 中的 Yaw 旋转，还原到原始状态
-                    # joints_corrected = R_yaw @ joints_orig_local + transl
-                    # joints_orig = joints_orig_local + transl
-                    # => joints_orig = R_yaw.T @ (joints_corrected - transl) + transl
-                    
-                    if 'R_yaw' in locals():
-                        transl = smplx_params['transl'] # (3,)
-                        joints_3d_global_local = joints_3d_global - transl
-                        # R_yaw is scipy Rotation object
-                        # Apply inverse rotation: R_yaw.inv().apply(vectors)
-                        joints_3d_global_unrotated = R_yaw.inv().apply(joints_3d_global_local) + transl
-                    else:
-                        joints_3d_global_unrotated = joints_3d_global
-                    
-                    # 完整投影流程：SMPLX → Unreal → 世界坐标 → 相机坐标 → 2D像素
-                    joints_2d_3rd = compute_2d_joints_3rd_view(
-                        joints_smplx=joints_3d_global_unrotated,
-                        init_position=init_position,
-                        init_yaw=init_yaw,
-                        camera_hfov=camera_hfov,
-                        image_width=1280,
-                        image_height=720
-                    )  # (55, 2) numpy array, 不可见关节为[-1, -1]
-                    
-                except Exception as e:
-                    print(f"\n⚠️  Warning: Failed to compute 2D joints for {pair['3rd_path']}: {e}")
-                    import traceback
-                    traceback.print_exc()
-                    joints_2d_3rd = None
+            except Exception as e:
+                print(f"\n⚠️  Warning: Failed to compute 2D joints for {pair['3rd_path']}: {e}")
+                import traceback
+                traceback.print_exc()
+                joints_2d_3rd = None
         
         # ========== ⭐⭐ 新增：计算Ego view的2D关节位置GT (Fisheye) ⭐⭐ ==========
         joints_2d_ego = None
@@ -2074,7 +2337,8 @@ def process_dual_view_data_with_bbox(
                 
                 # Let's try to get ego image size if not available
                 if 'ego_img_w' not in locals():
-                    ego_img_path = os.path.join(pov_img_dir, pair['pov_path'])
+                    ego_img_rel_path = pair.get('pov_rel_path', pair['pov_path'])
+                    ego_img_path = os.path.join(pov_img_dir, ego_img_rel_path)
                     try:
                         from PIL import Image
                         with Image.open(ego_img_path) as img_pil:
@@ -2091,8 +2355,46 @@ def process_dual_view_data_with_bbox(
                 traceback.print_exc()
                 joints_2d_ego = None
 
+        # ========== ⭐⭐ 新增：计算手部遮挡可见性 (Hand Visibility) ⭐⭐ ==========
+        hand_vis_3rd = {'left': 0.0, 'right': 0.0}
+        hand_vis_ego = {'left': 0.0, 'right': 0.0}
+        
+        try:
+            # Prepare params for visibility check
+            R_yaw_inv_val = R_yaw.inv() if 'R_yaw' in locals() else None
+            transl_val = smplx_params['transl']
+            
+            # Ego params
+            R_w2c_ego_val = R_w2c if 'R_w2c' in locals() else None
+            T_w2c_ego_val = T_w2c if 'T_w2c' in locals() else None
+            ego_w_val = ego_img_w if 'ego_img_w' in locals() else 1024
+            ego_h_val = ego_img_h if 'ego_img_h' in locals() else 1024
+            
+            # 3rd view params
+            init_pos_val = init_position if 'init_position' in locals() else None
+            init_yaw_val = init_yaw if 'init_yaw' in locals() else None
+            cam_hfov_val = camera_hfov if 'camera_hfov' in locals() else None
+            
+            hand_vis_3rd, hand_vis_ego, _, _ = compute_hand_visibility(
+                vertices=vertices,
+                joints_3d=joints_3d,
+                init_position=init_pos_val,
+                init_yaw=init_yaw_val,
+                camera_hfov=cam_hfov_val,
+                R_yaw_inv=R_yaw_inv_val,
+                transl=transl_val,
+                R_w2c_ego=R_w2c_ego_val,
+                T_w2c_ego=T_w2c_ego_val,
+                ego_img_w=ego_w_val,
+                ego_img_h=ego_h_val
+            )
+            
+        except Exception as e:
+            print(f"Warning: Hand visibility computation failed: {e}")
+
         # ========== 处理bbox（支持缓存复用和新检测） ==========
-        img_path = os.path.join(third_img_dir, pair['3rd_path'])
+        img_rel_path = pair.get('3rd_rel_path', pair['3rd_path'])
+        img_path = os.path.join(third_img_dir, img_rel_path)
         
         # 判断bbox来源并处理
         if bbox_data is None:
@@ -2243,7 +2545,8 @@ def process_dual_view_data_with_bbox(
                 
                 # ⭐⭐ Visualize Ego View (Optional) ⭐⭐
                 if joints_2d_ego is not None:
-                    ego_img_path = os.path.join(pov_img_dir, pair['pov_path'])
+                    ego_img_rel_path = pair.get('pov_rel_path', pair['pov_path'])
+                    ego_img_path = os.path.join(pov_img_dir, ego_img_rel_path)
                     if os.path.exists(ego_img_path):
                         ego_img = cv2.imread(ego_img_path)
                         if ego_img is not None:
@@ -2277,6 +2580,10 @@ def process_dual_view_data_with_bbox(
             'right_hand_bbox': right_hand_bbox,              # ⭐ 新增：右手bbox
             'bbox_ego_left_hand': bbox_ego_left_hand,        # ⭐ 新增：Ego左手bbox
             'bbox_ego_right_hand': bbox_ego_right_hand,      # ⭐ 新增：Ego右手bbox
+            'left_hand_visibility_3rd': float(hand_vis_3rd['left']), # ⭐ 新增：3rd view左手可见性
+            'right_hand_visibility_3rd': float(hand_vis_3rd['right']), # ⭐ 新增：3rd view右手可见性
+            'left_hand_visibility_ego': float(hand_vis_ego['left']), # ⭐ 新增：Ego view左手可见性
+            'right_hand_visibility_ego': float(hand_vis_ego['right']), # ⭐ 新增：Ego view右手可见性
             'bbox_quality': float(bbox_quality),            # bbox质量分数
             'depth_path': None,
             'seg_path': None,
@@ -2404,8 +2711,8 @@ def main():
                         help='MMDet detector checkpoint file')
     parser.add_argument('--conf_thr', type=float, default=0.5,
                         help='Detection confidence threshold (default: 0.5)')
-    parser.add_argument('--bbox_ratio', type=float, default=1.25,
-                        help='Bbox expansion ratio (default: 1.25)')
+    parser.add_argument('--bbox_ratio', type=float, default=1.2,
+                        help='Bbox expansion ratio (default: 1.2)')
     parser.add_argument('--cpu', action='store_true',
                         help='Use CPU instead of GPU')
     parser.add_argument('--visualize', action='store_true',
@@ -2422,6 +2729,10 @@ def main():
                         help='Batch size for bbox detection (default: 1, use 8-16 for GPU acceleration)')
     parser.add_argument('--gpu_id', type=int, default=None,
                         help='Specific GPU ID to use (default: auto-select)')
+    parser.add_argument('--symlink_root', type=str, default=None,
+                        help='Root directory to create symlinks (e.g., data/bedlam_dual). Will create images_ego and images_3rd subdirs.')
+    parser.add_argument('--max_samples', type=int, default=None,
+                        help='Maximum number of samples to process (for testing, default: process all)')
     
     args = parser.parse_args()
     
@@ -2481,7 +2792,12 @@ def main():
         print(f"   ⚠️  Warning: 未指定CSV文件，无法计算2D joints GT（需要相机HFOV和初始化位置信息）")
     
     # 步骤1: 扫描图片配对
-    paired_images = scan_image_pairs(args.pov_img_dir, args.third_img_dir)
+    paired_images = scan_image_pairs(args.pov_img_dir, args.third_img_dir, args.symlink_root)
+    
+    # ⭐ 限制样本数量（用于测试）
+    if args.max_samples is not None and args.max_samples < len(paired_images):
+        print(f"   ⚠️  Testing mode: limiting to first {args.max_samples} samples (total: {len(paired_images)})")
+        paired_images = paired_images[:args.max_samples]
     
     # 步骤2: 加载SMPLX标注
     seq_data_dict = load_smplx_annotations(args.smplx_dir, paired_images)

@@ -1,0 +1,23 @@
+Train Sequences:
+seq_002471
+seq_004807
+seq_002947
+seq_003466
+seq_000201
+seq_002811
+seq_003054
+seq_000682
+seq_000248
+seq_003416
+
+Val Sequences:
+seq_003289
+seq_002762
+seq_002454
+seq_003020
+seq_001252
+seq_002957
+seq_001972
+seq_002567
+seq_004931
+seq_000191

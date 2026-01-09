@@ -27,6 +27,95 @@ from mmpose.utils.visualization.skeleton import Skeleton
 from .joint_converter import dset_to_body_model
 from ...builder import DATASETS
 
+# Helper functions for rotation conversion
+def batch_rodrigues_numpy(theta):
+    """Convert axis-angle representation to rotation matrix (numpy version)."""
+    # theta: N x 3
+    l1norm = np.linalg.norm(theta + 1e-8, axis=1)
+    angle = l1norm[:, np.newaxis]
+    normalized = theta / angle
+    angle = angle * 0.5
+    v_cos = np.cos(angle)
+    v_sin = np.sin(angle)
+    quat = np.concatenate([v_cos, v_sin * normalized], axis=1)
+    return quat_to_rotmat_numpy(quat)
+
+def quat_to_rotmat_numpy(quat):
+    """Convert quaternion to rotation matrix (numpy version)."""
+    # quat: N x 4 (w, x, y, z)
+    w, x, y, z = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+    w2, x2, y2, z2 = w**2, x**2, y**2, z**2
+    wx, wy, wz = w*x, w*y, w*z
+    xy, xz, yz = x*y, x*z, y*z
+    
+    rotMat = np.stack([w2 + x2 - y2 - z2, 2*xy - 2*wz, 2*wy + 2*xz,
+                          2*wz + 2*xy, w2 - x2 + y2 - z2, 2*yz - 2*wx,
+                          2*xz - 2*wy, 2*wx + 2*yz, w2 - x2 - y2 + z2], axis=1).reshape(quat.shape[0], 3, 3)
+    return rotMat
+
+def rotation_matrix_to_6d_numpy(x):
+    """Convert 3x3 rotation matrix to 6D representation (numpy version)."""
+    # x: (N, 3, 3)
+    return x[:, :, :2].reshape(-1, 6)
+
+def axis_angle_to_6d_numpy(axis_angle):
+    """Convert axis-angle to 6D representation (numpy version)."""
+    # axis_angle: (N, 3)
+    if axis_angle.ndim == 1:
+        axis_angle = axis_angle[np.newaxis, :]
+    mat = batch_rodrigues_numpy(axis_angle)
+    return rotation_matrix_to_6d_numpy(mat)
+
+
+def rot6d_to_rotmat_numpy(x):
+    """Convert 6D rotation representation to 3x3 rotation matrix.
+    Based on Zhou et al., "On the Continuity of Rotation Representations in Neural Networks", CVPR 2019
+    Input:
+        x: (B, 6)
+    Output:
+        rot_mat: (B, 3, 3)
+    """
+    # NOTE: The preprocessing script (preprocess_bedlam_dual_with_bbox_with_dual_2D.py)
+    # constructs 6D as np.concatenate([col1, col2]), i.e., [r11, r21, r31, r12, r22, r32].
+    # So we must split it into two 3D vectors, NOT reshape to (3, 2) which assumes interleaved.
+    
+    a1 = x[:, :3]
+    a2 = x[:, 3:6]
+    
+    b1 = a1 / np.linalg.norm(a1, axis=1, keepdims=True)
+    b2 = a2 - np.sum(b1 * a2, axis=1, keepdims=True) * b1
+    b2 = b2 / np.linalg.norm(b2, axis=1, keepdims=True)
+    b3 = np.cross(b1, b2)
+    return np.stack((b1, b2, b3), axis=-1)
+
+def rotmat_to_axis_angle_numpy(matrix):
+    """Convert 3x3 rotation matrix to axis-angle representation.
+    Input:
+        matrix: (B, 3, 3)
+    Output:
+        axis_angle: (B, 3)
+    """
+    try:
+        import cv2
+        # OpenCV Rodrigues handles one matrix at a time
+        res = []
+        for i in range(matrix.shape[0]):
+            rvec, _ = cv2.Rodrigues(matrix[i])
+            res.append(rvec.flatten())
+        return np.array(res)
+    except ImportError:
+        # Fallback implementation (less robust)
+        trace = np.trace(matrix, axis1=1, axis2=2)
+        angle = np.arccos(np.clip((trace - 1) / 2, -1, 1))
+        axis = np.stack([
+            matrix[:, 2, 1] - matrix[:, 1, 2],
+            matrix[:, 0, 2] - matrix[:, 2, 0],
+            matrix[:, 1, 0] - matrix[:, 0, 1]
+        ], axis=1)
+        norm = np.linalg.norm(axis, axis=1, keepdims=True)
+        # Avoid division by zero
+        axis = np.where(norm < 1e-6, np.array([[1, 0, 0]]), axis / norm)
+        return axis * angle[:, np.newaxis]
 
 @DATASETS.register_module()
 class BedlamDualViewDataset(Dataset):
@@ -46,7 +135,8 @@ class BedlamDualViewDataset(Dataset):
                  data_cfg,              # 数据配置
                  pipeline,              # 数据处理pipeline
                  dset='bedlam_dual',    # 数据集名称
-                 test_mode=False):
+                 test_mode=False,
+                 force_full_test=False): # 是否强制在测试模式下使用全量数据
         
         self.ann_file = ann_file
         self.pov_img_prefix = pov_img_prefix
@@ -54,6 +144,7 @@ class BedlamDualViewDataset(Dataset):
         self.data_cfg = copy.deepcopy(data_cfg)
         self.pipeline = pipeline
         self.test_mode = test_mode
+        self.force_full_test = force_full_test
         self.dset = dset
         self.ann_info = {}
         
@@ -116,7 +207,7 @@ class BedlamDualViewDataset(Dataset):
                 item['joints_3d'] = item['renderpeople_local_joints']
         
         # 测试模式只加载部分数据
-        if self.test_mode:
+        if self.test_mode and not self.force_full_test:
             data_list = data_list[:200]
             print(f"   ⚠️  Test mode: using {len(data_list)} samples")
         
@@ -177,6 +268,26 @@ class BedlamDualViewDataset(Dataset):
         
         if 'body_pose_6d' in data:
             result['body_pose_6d'] = data['body_pose_6d']  # (126,) 21个关节 * 6维
+            
+        # ⭐ Compute Hand 6D if not present (PKL might not have them)
+        if 'smplx_params' in data:
+            smplx_params = data['smplx_params']
+            
+            # Left Hand
+            if 'left_hand_pose_6d' in data:
+                result['left_hand_pose_6d'] = data['left_hand_pose_6d']
+            elif 'left_hand_pose' in smplx_params:
+                lh_pose = smplx_params['left_hand_pose'] # (45,)
+                lh_pose_6d = axis_angle_to_6d_numpy(lh_pose.reshape(-1, 3)).reshape(-1) # (90,)
+                result['left_hand_pose_6d'] = lh_pose_6d.astype(np.float32)
+                
+            # Right Hand
+            if 'right_hand_pose_6d' in data:
+                result['right_hand_pose_6d'] = data['right_hand_pose_6d']
+            elif 'right_hand_pose' in smplx_params:
+                rh_pose = smplx_params['right_hand_pose'] # (45,)
+                rh_pose_6d = axis_angle_to_6d_numpy(rh_pose.reshape(-1, 3)).reshape(-1) # (90,)
+                result['right_hand_pose_6d'] = rh_pose_6d.astype(np.float32)
         
         # 3D关节（用于评估）
         # 根据joint_type选择关节格式
@@ -300,9 +411,15 @@ class BedlamDualViewDataset(Dataset):
         
         # ⭐ NEW: SMPLX parameters for error calculation
         pred_params = {'global_orient': [], 'body_pose': [], 'shape': [], 
-                      'left_hand_pose': [], 'right_hand_pose': []}
+                      'left_hand_pose': [], 'right_hand_pose': [],
+                      'global_orient_6d': [], 'body_pose_6d': [], 
+                      'left_hand_pose_6d': [], 'right_hand_pose_6d': [],
+                      'transl': []}
         gt_params = {'global_orient': [], 'body_pose': [], 'shape': [], 
-                    'left_hand_pose': [], 'right_hand_pose': []}
+                    'left_hand_pose': [], 'right_hand_pose': [],
+                    'global_orient_6d': [], 'body_pose_6d': [], 
+                    'left_hand_pose_6d': [], 'right_hand_pose_6d': [],
+                    'transl': []}
         
         for output in outputs:
             # Mo2cap2 joints (baseline comparison)
@@ -436,6 +553,80 @@ class BedlamDualViewDataset(Dataset):
                                 gt_params[param_name].append(param_value[i])
                         elif param_value.ndim == 1:  # (D,)
                             gt_params[param_name].append(param_value)
+            
+            # ⭐ NEW: IKNet Rotations (6D)
+            if 'pred_body_rot' in output:
+                # pred_body_rot is (B, 132) -> global(6) + body(126)
+                pred_rot = output['pred_body_rot']
+                if isinstance(pred_rot, torch.Tensor):
+                    pred_rot = pred_rot.cpu().numpy()
+                
+                # Split into global and body
+                pred_global_6d = pred_rot[:, :6]
+                pred_body_6d = pred_rot[:, 6:]
+                
+                for i in range(pred_rot.shape[0]):
+                    pred_params['global_orient_6d'].append(pred_global_6d[i])
+                    pred_params['body_pose_6d'].append(pred_body_6d[i])
+            
+            if 'pred_lhand_rot' in output:
+                pred_rot = output['pred_lhand_rot']
+                if isinstance(pred_rot, torch.Tensor):
+                    pred_rot = pred_rot.cpu().numpy()
+                for i in range(pred_rot.shape[0]):
+                    pred_params['left_hand_pose'].append(pred_rot[i])
+                    
+            if 'pred_rhand_rot' in output:
+                pred_rot = output['pred_rhand_rot']
+                if isinstance(pred_rot, torch.Tensor):
+                    pred_rot = pred_rot.cpu().numpy()
+                for i in range(pred_rot.shape[0]):
+                    pred_params['right_hand_pose'].append(pred_rot[i])
+
+            # ⭐ NEW: GT 6D Rotations (Prefer pre-calculated from PKL, else convert)
+            # 1. Try to get pre-calculated 6D rotations (matching training)
+            has_precalc_6d = False
+            if 'global_orient_6d_gt' in output and 'body_pose_6d_gt' in output:
+                has_precalc_6d = True
+                
+                # Global Orient 6D
+                val = output['global_orient_6d_gt']
+                if isinstance(val, torch.Tensor): val = val.cpu().numpy()
+                for i in range(val.shape[0]):
+                    gt_params['global_orient_6d'].append(val[i])
+                    
+                # Body Pose 6D
+                val = output['body_pose_6d_gt']
+                if isinstance(val, torch.Tensor): val = val.cpu().numpy()
+                for i in range(val.shape[0]):
+                    gt_params['body_pose_6d'].append(val[i])
+            
+            # 2. Fallback: Convert from Axis-Angle (if pre-calculated not available)
+            if not has_precalc_6d and 'smplx_params_gt' in output:
+                gt_smplx = output['smplx_params_gt']
+                
+                # Global Orient
+                if 'global_orient' in gt_smplx:
+                    val = gt_smplx['global_orient']
+                    if isinstance(val, torch.Tensor): val = val.cpu().numpy()
+                    val_6d = axis_angle_to_6d_numpy(val.reshape(-1, 3))
+                    for i in range(val.shape[0]):
+                        gt_params['global_orient_6d'].append(val_6d[i])
+                        
+                # Body Pose
+                if 'body_pose' in gt_smplx:
+                    val = gt_smplx['body_pose']
+                    if isinstance(val, torch.Tensor): val = val.cpu().numpy()
+                    # Reshape to (B*21, 3) -> 6D -> (B, 126)
+                    B = val.shape[0]
+                    val_6d = axis_angle_to_6d_numpy(val.reshape(-1, 3)).reshape(B, -1)
+                    for i in range(B):
+                        gt_params['body_pose_6d'].append(val_6d[i])
+            
+            # 3. Hand Pose (Always Axis-Angle for now, as training uses smplx_params['left_hand_pose'])
+            # Note: Hand poses are already collected in the first loop over gt_params.keys()
+            # Removing redundant collection to avoid duplication.
+
         
         # 计算评估指标
         eval_results = {}
@@ -532,27 +723,49 @@ class BedlamDualViewDataset(Dataset):
             for key, value in eval_results.items():
                 print(f"   {key}: {value:.4f} mm")
         
-        # ⭐ NEW: SMPLX Parameter Errors
+        # ⭐ NEW: IKNet Rotation Losses (MSE) - Matching Training Logic
         if 'smplx-param-error' in metric:
-            param_errors = {}
-            for param_name in ['global_orient', 'body_pose', 'shape', 'left_hand_pose', 'right_hand_pose']:
-                if len(pred_params[param_name]) > 0 and len(gt_params[param_name]) > 0:
-                    pred_array = np.array(pred_params[param_name])
-                    gt_array = np.array(gt_params[param_name])
-                    
-                    # L1 error
-                    l1_error = np.mean(np.abs(pred_array - gt_array))
-                    param_errors[f'{param_name}_l1'] = l1_error
-                    eval_results[f'Param_{param_name}_L1'] = l1_error
-                    
-                    # L2 error (MPJPE-style)
-                    l2_error = np.sqrt(np.mean((pred_array - gt_array) ** 2))
-                    param_errors[f'{param_name}_l2'] = l2_error
-                    eval_results[f'Param_{param_name}_L2'] = l2_error
+            iknet_losses = {}
             
-            if len(param_errors) > 0:
-                print(f"\n📐 SMPLX Parameter Errors:")
-                for key, value in param_errors.items():
+            # 1. Body Rotation Loss (MSE of 6D Global + 6D Body Pose)
+            # pred_params['global_orient_6d'] and pred_params['body_pose_6d'] are populated from 'pred_body_rot'
+            # gt_params['global_orient_6d'] and gt_params['body_pose_6d'] are populated from GT
+            if (len(pred_params['global_orient_6d']) > 0 and len(pred_params['body_pose_6d']) > 0 and
+                len(gt_params['global_orient_6d']) > 0 and len(gt_params['body_pose_6d']) > 0):
+                
+                pred_global = np.array(pred_params['global_orient_6d'])
+                pred_body = np.array(pred_params['body_pose_6d'])
+                pred_body_rot = np.concatenate([pred_global, pred_body], axis=1) # (B, 132)
+                
+                gt_global = np.array(gt_params['global_orient_6d'])
+                gt_body = np.array(gt_params['body_pose_6d'])
+                gt_body_rot = np.concatenate([gt_global, gt_body], axis=1) # (B, 132)
+                
+                loss_ik_body = np.mean((pred_body_rot - gt_body_rot) ** 2)
+                iknet_losses['loss_ik_body'] = loss_ik_body
+                eval_results['loss_ik_body'] = loss_ik_body
+
+            # 2. Left Hand Rotation Loss
+            if len(pred_params['left_hand_pose']) > 0 and len(gt_params['left_hand_pose']) > 0:
+                pred_lhand = np.array(pred_params['left_hand_pose'])
+                gt_lhand = np.array(gt_params['left_hand_pose'])
+                
+                loss_ik_lhand = np.mean((pred_lhand - gt_lhand) ** 2)
+                iknet_losses['loss_ik_lhand'] = loss_ik_lhand
+                eval_results['loss_ik_lhand'] = loss_ik_lhand
+                
+            # 3. Right Hand Rotation Loss (MSE of Axis-Angle)
+            if len(pred_params['right_hand_pose']) > 0 and len(gt_params['right_hand_pose']) > 0:
+                pred_rhand = np.array(pred_params['right_hand_pose'])
+                gt_rhand = np.array(gt_params['right_hand_pose'])
+                
+                loss_ik_rhand = np.mean((pred_rhand - gt_rhand) ** 2)
+                iknet_losses['loss_ik_rhand'] = loss_ik_rhand
+                eval_results['loss_ik_rhand'] = loss_ik_rhand
+            
+            if len(iknet_losses) > 0:
+                print(f"\n📉 IKNet Rotation Losses (MSE):")
+                for key, value in iknet_losses.items():
                     print(f"   {key}: {value:.6f}")
         
         # ⭐⭐⭐ 保存预测结果用于可视化 ⭐⭐⭐
@@ -595,7 +808,8 @@ class BedlamDualViewDataset(Dataset):
                 pred_joints_wholebody, gt_joints_wholebody,
                 pred_joints_left_hand, gt_joints_left_hand,
                 pred_joints_right_hand, gt_joints_right_hand,
-                pred_joints_body, gt_joints_body  # Pass body joints
+                pred_joints_body, gt_joints_body,
+                pred_params, gt_params  # Pass params
             )
         
         return eval_results
@@ -605,7 +819,8 @@ class BedlamDualViewDataset(Dataset):
                                            pred_wholebody, gt_wholebody,
                                            pred_left_hand, gt_left_hand,
                                            pred_right_hand, gt_right_hand,
-                                           pred_body=None, gt_body=None):
+                                           pred_body=None, gt_body=None,
+                                           pred_params=None, gt_params=None):
         """
         保存随机样本的预测结果用于可视化
         
@@ -618,6 +833,7 @@ class BedlamDualViewDataset(Dataset):
             pred_left_hand, gt_left_hand: 左手local关节预测和GT (numpy arrays)
             pred_right_hand, gt_right_hand: 右手local关节预测和GT (numpy arrays)
             pred_body, gt_body: Body关节预测和GT (numpy arrays)
+            pred_params, gt_params: SMPLX参数预测和GT (dicts of lists)
         """
         import os
         import pickle
@@ -660,7 +876,22 @@ class BedlamDualViewDataset(Dataset):
         samples_to_save = []
         
         for idx in selected_indices:
-            sample_data = {'sample_idx': idx}
+            # Try to extract seq_id and frame_id from image path
+            sample_id_str = f"sample_{idx:04d}"
+            if idx < len(image_paths_list):
+                img_path = image_paths_list[idx].get('pov_image_file', '')
+                if not img_path:
+                    img_path = image_paths_list[idx].get('third_image_file', '')
+                
+                if img_path:
+                    # Expected format: .../seq_XXXXXX_frame_YYYYY_ego.png
+                    basename = os.path.basename(img_path)
+                    # Simple heuristic: remove extension and _ego/_3rd suffix
+                    name_part = os.path.splitext(basename)[0]
+                    name_part = name_part.replace('_ego', '').replace('_3rd', '')
+                    sample_id_str = name_part
+
+            sample_data = {'sample_idx': sample_id_str}
             
             # 图片路径
             if idx < len(image_paths_list):
@@ -706,48 +937,68 @@ class BedlamDualViewDataset(Dataset):
                 if idx < len(gt_body):
                     sample_data['gt_joints_body'] = gt_body[idx]
 
-            # SMPLX参数（从outputs中提取）
-            sample_counter = 0
-            found = False
-            
-            for output in outputs:
-                batch_size = output.get('batch_size', 1)
+            # SMPLX参数（从pred_params和gt_params中提取）
+            # 1. 预测参数
+            if pred_params is not None:
+                sample_data['pred_smplx_params'] = {}
                 
-                for i in range(batch_size):
-                    if sample_counter == idx:
-                        # 预测的SMPLX参数
-                        if 'smplx_params' in output:
-                            sample_data['pred_smplx_params'] = {}
-                            for key in ['body_pose', 'shape', 'left_hand_pose', 'right_hand_pose']:
-                                if key in output['smplx_params']:
-                                    param = output['smplx_params'][key]
-                                    if hasattr(param, 'cpu'):
-                                        sample_data['pred_smplx_params'][key] = param[i].cpu().numpy()
-                                    elif isinstance(param, np.ndarray):
-                                        sample_data['pred_smplx_params'][key] = param[i]
-                                    else:
-                                        sample_data['pred_smplx_params'][key] = param[i]
-                        
-                        # GT SMPLX参数
-                        if 'smplx_params_gt' in output:
-                            sample_data['gt_smplx_params'] = {}
-                            for key in ['body_pose', 'global_orient', 'betas', 'left_hand_pose', 'right_hand_pose', 'transl']:
-                                if key in output['smplx_params_gt']:
-                                    param = output['smplx_params_gt'][key]
-                                    if hasattr(param, 'cpu'):
-                                        sample_data['gt_smplx_params'][key] = param[i].cpu().numpy()
-                                    elif isinstance(param, np.ndarray):
-                                        sample_data['gt_smplx_params'][key] = param[i]
-                                    else:
-                                        sample_data['gt_smplx_params'][key] = param[i]
-                        
-                        found = True
-                        break
+                # Global Orient (6D -> Axis-Angle for visualization)
+                if 'global_orient_6d' in pred_params and idx < len(pred_params['global_orient_6d']):
+                    val_6d = pred_params['global_orient_6d'][idx] # (6,)
+                    # Convert to Axis-Angle
+                    rot_mat = rot6d_to_rotmat_numpy(val_6d.reshape(1, 6)) # (1, 3, 3)
+                    axis_angle = rotmat_to_axis_angle_numpy(rot_mat).reshape(3)
+                    sample_data['pred_smplx_params']['global_orient'] = axis_angle
+                
+                # Body Pose (6D -> Axis-Angle for visualization)
+                if 'body_pose_6d' in pred_params and idx < len(pred_params['body_pose_6d']):
+                    val_6d = pred_params['body_pose_6d'][idx] # (126,)
+                    # Convert to Axis-Angle
+                    rot_mat = rot6d_to_rotmat_numpy(val_6d.reshape(-1, 6)) # (21, 3, 3)
+                    axis_angle = rotmat_to_axis_angle_numpy(rot_mat).reshape(-1) # (63,)
+                    sample_data['pred_smplx_params']['body_pose'] = axis_angle
                     
-                    sample_counter += 1
+                if 'left_hand_pose' in pred_params and idx < len(pred_params['left_hand_pose']):
+                    sample_data['pred_smplx_params']['left_hand_pose'] = pred_params['left_hand_pose'][idx]
+                    
+                if 'right_hand_pose' in pred_params and idx < len(pred_params['right_hand_pose']):
+                    sample_data['pred_smplx_params']['right_hand_pose'] = pred_params['right_hand_pose'][idx]
+                    
+                if 'shape' in pred_params and idx < len(pred_params['shape']):
+                    sample_data['pred_smplx_params']['betas'] = pred_params['shape'][idx]
+                    
+                if 'transl' in pred_params and idx < len(pred_params['transl']):
+                    sample_data['pred_smplx_params']['transl'] = pred_params['transl'][idx]
+
+            # 2. GT参数
+            if gt_params is not None:
+                sample_data['gt_smplx_params'] = {}
                 
-                if found:
-                    break
+                # Global Orient (6D -> Axis-Angle for visualization)
+                if 'global_orient_6d' in gt_params and idx < len(gt_params['global_orient_6d']):
+                    val_6d = gt_params['global_orient_6d'][idx]
+                    rot_mat = rot6d_to_rotmat_numpy(val_6d.reshape(1, 6))
+                    axis_angle = rotmat_to_axis_angle_numpy(rot_mat).reshape(3)
+                    sample_data['gt_smplx_params']['global_orient'] = axis_angle
+                
+                # Body Pose (6D -> Axis-Angle for visualization)
+                if 'body_pose_6d' in gt_params and idx < len(gt_params['body_pose_6d']):
+                    val_6d = gt_params['body_pose_6d'][idx]
+                    rot_mat = rot6d_to_rotmat_numpy(val_6d.reshape(-1, 6))
+                    axis_angle = rotmat_to_axis_angle_numpy(rot_mat).reshape(-1)
+                    sample_data['gt_smplx_params']['body_pose'] = axis_angle
+                    
+                if 'left_hand_pose' in gt_params and idx < len(gt_params['left_hand_pose']):
+                    sample_data['gt_smplx_params']['left_hand_pose'] = gt_params['left_hand_pose'][idx]
+                    
+                if 'right_hand_pose' in gt_params and idx < len(gt_params['right_hand_pose']):
+                    sample_data['gt_smplx_params']['right_hand_pose'] = gt_params['right_hand_pose'][idx]
+                    
+                if 'shape' in gt_params and idx < len(gt_params['shape']):
+                    sample_data['gt_smplx_params']['betas'] = gt_params['shape'][idx]
+                    
+                if 'transl' in gt_params and idx < len(gt_params['transl']):
+                    sample_data['gt_smplx_params']['transl'] = gt_params['transl'][idx]
             
             samples_to_save.append(sample_data)
         

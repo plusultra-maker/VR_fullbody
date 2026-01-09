@@ -23,6 +23,7 @@ python split_bedlam_dual_dataset.py \
 """
 
 import os
+import re
 import pickle
 import argparse
 import numpy as np
@@ -35,14 +36,24 @@ def parse_sequence_id(img_path):
     
     Args:
         img_path: 如 'seq_000112_frame_0053_ego.png' 或 'seq_000112_frame_0053_3rd.png'
+                  或 'rp_full_seq_1000_seq_000000_frame_0000_ego.png'
     
     Returns:
-        seq_id: 如 '000112'
+        seq_id: 序列的唯一标识 (如 'seq_000112' 或 'rp_full_seq_1000_seq_000000')
     """
     filename = Path(img_path).name
+    
+    # 匹配 _frame_ 前面的所有内容作为序列ID
+    # 这样可以兼容带有前缀的文件名，如 rp_full_seq_1000_seq_000000_frame_0000_ego.png
+    match = re.search(r'^(.*)_frame_\d+_(ego|3rd|pov)\.png$', filename)
+    if match:
+        return match.group(1)
+        
+    # Fallback: 尝试旧的逻辑
     parts = filename.split('_')
     if len(parts) >= 2 and parts[0] == 'seq':
         return parts[1]
+        
     raise ValueError(f"Cannot parse sequence ID from: {img_path}")
 
 
@@ -86,22 +97,39 @@ def extract_train_sequences_from_baseline(baseline_train_pkl, baseline_val_pkl):
     return train_seqs, val_seqs
 
 
-def split_dual_view_by_sequences(input_pkl, train_ratio=0.9, seed=42):
+def load_and_merge_pkls(pkl_paths):
+    """Load and merge multiple PKL files."""
+    merged_data_list = []
+    print(f"\n📂 Loading {len(pkl_paths)} PKL files...")
+    
+    for pkl_path in pkl_paths:
+        print(f"  - {pkl_path}")
+        with open(pkl_path, 'rb') as f:
+            data = pickle.load(f)
+        
+        if isinstance(data, dict) and 'data_list' in data:
+            data_list = data['data_list']
+        else:
+            data_list = data # Assume list
+            
+        print(f"    Found {len(data_list)} samples.")
+        merged_data_list.extend(data_list)
+        
+    print(f"   Total merged samples: {len(merged_data_list)}")
+    return merged_data_list
+
+
+def split_dual_view_by_sequences(data_list, train_ratio=0.9, seed=42):
     """直接按序列分割dual view数据（不依赖baseline）
     
     Args:
-        input_pkl: dual view的完整PKL文件
+        data_list: 合并后的数据列表
         train_ratio: 训练集比例
         seed: 随机种子
     
     Returns:
         train_list, val_list: 分割后的数据列表
     """
-    print(f"\n📂 加载dual view数据: {input_pkl}")
-    with open(input_pkl, 'rb') as f:
-        data = pickle.load(f)
-    
-    data_list = data['data_list']
     print(f"   Total samples: {len(data_list)}")
     
     # 按序列ID组织数据
@@ -155,22 +183,17 @@ def split_dual_view_by_sequences(input_pkl, train_ratio=0.9, seed=42):
     return train_list, val_list
 
 
-def split_dual_view_by_baseline(input_pkl, train_seqs, val_seqs):
+def split_dual_view_by_baseline(data_list, train_seqs, val_seqs):
     """按照baseline的序列分割来分割dual view数据
     
     Args:
-        input_pkl: dual view的完整PKL文件
+        data_list: 合并后的数据列表
         train_seqs: baseline中的训练序列ID集合
         val_seqs: baseline中的验证序列ID集合
     
     Returns:
         train_list, val_list: 分割后的数据列表
     """
-    print(f"\n📂 加载dual view数据: {input_pkl}")
-    with open(input_pkl, 'rb') as f:
-        data = pickle.load(f)
-    
-    data_list = data['data_list']
     print(f"   Total samples: {len(data_list)}")
     
     # 按照baseline的分割来分割dual view
@@ -198,12 +221,12 @@ def split_dual_view_by_baseline(input_pkl, train_seqs, val_seqs):
     return train_list, val_list
 
 
-def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42, filter_clean=False):
+def split_dataset_by_sequences(input_pkls, output_dir, train_ratio=0.9, seed=42, filter_clean=False):
     """
     直接按序列分割dual view数据集（不依赖baseline）
     
     Args:
-        input_pkl: dual view的完整PKL文件
+        input_pkls: dual view的完整PKL文件列表
         output_dir: 输出目录
         train_ratio: 训练集比例
         seed: 随机种子
@@ -213,9 +236,12 @@ def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42, 
     print("🔀 BEDLAM Dual-View数据集分割（按序列随机分割）")
     print("=" * 80)
     
+    # Load and merge
+    data_list = load_and_merge_pkls(input_pkls)
+    
     # 按序列分割
     train_list, val_list = split_dual_view_by_sequences(
-        input_pkl, train_ratio, seed
+        data_list, train_ratio, seed
     )
     
     # ⭐ Optional: Filter clean data
@@ -259,12 +285,12 @@ def split_dataset_by_sequences(input_pkl, output_dir, train_ratio=0.9, seed=42, 
     print("=" * 80)
 
 
-def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, output_dir, filter_clean=False):
+def split_dataset_by_baseline(input_pkls, baseline_train_pkl, baseline_val_pkl, output_dir, filter_clean=False):
     """
     按照baseline的分割方式分割dual view数据集
     
     Args:
-        input_pkl: dual view的完整PKL文件
+        input_pkls: dual view的完整PKL文件列表
         baseline_train_pkl: baseline的train.pkl路径
         baseline_val_pkl: baseline的val.pkl路径
         output_dir: 输出目录
@@ -274,6 +300,9 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
     print("🔀 BEDLAM Dual-View数据集分割（按照Baseline对齐）")
     print("=" * 80)
     
+    # Load and merge
+    data_list = load_and_merge_pkls(input_pkls)
+    
     # 提取baseline的序列分割
     train_seqs, val_seqs = extract_train_sequences_from_baseline(
         baseline_train_pkl, baseline_val_pkl
@@ -281,7 +310,7 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
     
     # 按baseline分割dual view
     train_list, val_list = split_dual_view_by_baseline(
-        input_pkl, train_seqs, val_seqs
+        data_list, train_seqs, val_seqs
     )
     
     # ⭐ Optional: Filter clean data
@@ -327,13 +356,10 @@ def split_dataset_by_baseline(input_pkl, baseline_train_pkl, baseline_val_pkl, o
 
 def filter_clean_data(data_list):
     """
-    Filter data to keep only frames where all RELEVANT joints are visible in both views.
+    Filter data to keep only frames where all HAND joints are visible in both views.
     
     Criteria:
-    1. 3rd View: All 55 joints must be visible (>= 0).
-    2. Ego View: All joints EXCEPT Head/Face must be visible.
-       - Ignore indices: 15 (Head), 22 (Jaw), 23 (L_Eye), 24 (R_Eye)
-       - These are naturally invisible in Ego view (camera on head).
+    1. BOTH Views: All hand joints (25:55) must be visible (>= 0).
     
     Args:
         data_list: List of data items
@@ -342,32 +368,29 @@ def filter_clean_data(data_list):
         clean_list: Filtered list of data items
     """
     print(f"\n🧹 Filtering for clean data...")
-    print(f"   Criteria: 3rd View (All 55 visible) AND Ego View (Body+Hands visible, ignore Head/Face)")
+    print(f"   Criteria: Hand joints (25:55) visible in BOTH Ego and 3rd Views")
     
     clean_list = []
     total = len(data_list)
     
-    # Indices to ignore in Ego view: 15 (Head), 22 (Jaw), 23 (L_Eye), 24 (R_Eye)
-    ego_ignore_indices = [15, 22, 23, 24]
-    ego_check_indices = [i for i in range(55) if i not in ego_ignore_indices]
+    # Hand indices: 25 to 54 (30 joints total, 15 per hand)
+    hand_indices = list(range(25, 55))
     
     for item in data_list:
-        # 1. Check 3rd view (Strict: All 55 must be visible)
+        # 1. Check 3rd view hand joints
         j2d_3rd = item.get('joints_2d_3rd')
         if j2d_3rd is None:
             continue
         
-        if np.any(j2d_3rd < 0):
+        if np.any(j2d_3rd[hand_indices] < 0):
             continue
 
-        # 2. Check Ego view (Relaxed: Ignore Head/Face)
+        # 2. Check Ego view hand joints
         j2d_ego = item.get('joints_2d_ego')
         if j2d_ego is None:
             continue
         
-        # Check only relevant joints
-        j2d_ego_subset = j2d_ego[ego_check_indices]
-        if np.any(j2d_ego_subset < 0):
+        if np.any(j2d_ego[hand_indices] < 0):
             continue
             
         clean_list.append(item)
@@ -401,8 +424,8 @@ Examples:
       --seed 42
         """
     )
-    parser.add_argument('--input_pkl', type=str, required=True,
-                        help='Input dual-view PKL file (all data)')
+    parser.add_argument('--input_pkls', type=str, nargs='+', required=True,
+                        help='Input dual-view PKL files (one or more)')
     parser.add_argument('--output_dir', type=str, required=True,
                         help='Output directory for split files')
     
@@ -429,7 +452,7 @@ Examples:
         # 模式1：基于baseline分割
         print("\n🎯 使用模式1：基于baseline分割\n")
         split_dataset_by_baseline(
-            args.input_pkl,
+            args.input_pkls,
             args.baseline_train_pkl,
             args.baseline_val_pkl,
             args.output_dir,
@@ -444,7 +467,7 @@ Examples:
             print("\n🎯 使用模式2：直接按序列分割\n")
         
         split_dataset_by_sequences(
-            args.input_pkl,
+            args.input_pkls,
             args.output_dir,
             args.train_ratio,
             args.seed,

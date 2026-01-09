@@ -271,6 +271,7 @@ train_pipeline = [
     dict(type='LoadDualImageFromFile'),
     dict(type='CropThirdViewByBbox', use_bbox=True),
     dict(type='CropHandImages', hand_img_size=128),  # ⭐ New: Crop hand images from both views
+    #dict(type='RandomMaskHandImage', prob=0.3, mask_type='gray'),  # ⭐ New: Randomly mask hand images
     dict(
         type='ResizeImageDualWithHand',  # ⭐ New: Resize all images (Body + Hands)
         img_h=img_res,
@@ -287,7 +288,9 @@ train_pipeline = [
     dict(
         type='CollectDualWithHand',  # ⭐ New: Collect keys
         keys=['pov_img', 'third_img', 'left_hand_ego_img', 'left_hand_third_img', 
-              'right_hand_ego_img', 'right_hand_third_img', 'smplx_params'],
+              'right_hand_ego_img', 'right_hand_third_img', 'smplx_params',
+              'left_hand_visibility_3rd', 'right_hand_visibility_3rd', 
+              'left_hand_visibility_ego', 'right_hand_visibility_ego'],
         meta_keys=['pov_image_file', 'third_image_file',
                    'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
 ]
@@ -312,7 +315,9 @@ val_pipeline = [
     dict(
         type='CollectDualWithHand',
         keys=['pov_img', 'third_img', 'left_hand_ego_img', 'left_hand_third_img', 
-              'right_hand_ego_img', 'right_hand_third_img', 'smplx_params'],
+              'right_hand_ego_img', 'right_hand_third_img', 'smplx_params',
+              'left_hand_visibility_3rd', 'right_hand_visibility_3rd', 
+              'left_hand_visibility_ego', 'right_hand_visibility_ego'],
         meta_keys=['pov_image_file', 'third_image_file',
                    'smplx_body_joints', 'left_hand_local_joints', 'right_hand_local_joints']),
 ]
@@ -331,7 +336,7 @@ data = dict(
     
     train=dict(
         type='BedlamDualViewHandDataset',  # ⭐ New Dataset Class
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/train.pkl', # Updated PKL
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_vis_1210/train.pkl', # Updated PKL
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -341,7 +346,7 @@ data = dict(
     
     val=dict(
         type='BedlamDualViewHandDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_vis_1210/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,
@@ -351,7 +356,7 @@ data = dict(
     
     test=dict(
         type='BedlamDualViewHandDataset',
-        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_1201/val.pkl',
+        ann_file='/home/boyang_intern/VR_fullbody/data/bedlam_dual/annotations_dual_hand_vis_1210/val.pkl',
         pov_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_ego',
         third_img_prefix='/home/boyang_intern/images/highbmi_5000/highbmi_image_3rd',
         data_cfg=data_cfg,

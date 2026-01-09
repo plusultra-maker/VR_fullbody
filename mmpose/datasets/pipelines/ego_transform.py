@@ -204,8 +204,12 @@ class LoadDualImageFromFile:
         # Load POV image
         pov_path = results['pov_image_file']
         pov_bytes = self.file_client.get(pov_path)
-        pov_img = mmcv.imfrombytes(
-            pov_bytes, flag=self.color_type, channel_order=self.channel_order)
+        try:
+            pov_img = mmcv.imfrombytes(
+                pov_bytes, flag=self.color_type, channel_order=self.channel_order)
+        except Exception as e:
+            raise ValueError(f'Error decoding POV image {pov_path}: {e}')
+
         if pov_img is None:
             raise ValueError(f'Failed to read POV image: {pov_path}')
         if self.to_float32:
@@ -214,8 +218,12 @@ class LoadDualImageFromFile:
         # Load 3rd person image
         third_path = results['third_image_file']
         third_bytes = self.file_client.get(third_path)
-        third_img = mmcv.imfrombytes(
-            third_bytes, flag=self.color_type, channel_order=self.channel_order)
+        try:
+            third_img = mmcv.imfrombytes(
+                third_bytes, flag=self.color_type, channel_order=self.channel_order)
+        except Exception as e:
+            raise ValueError(f'Error decoding 3rd image {third_path}: {e}')
+
         if third_img is None:
             raise ValueError(f'Failed to read 3rd image: {third_path}')
         if self.to_float32:

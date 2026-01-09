@@ -115,12 +115,28 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         right_hand_ego_img = data_batch['right_hand_ego_img']
         right_hand_third_img = data_batch['right_hand_third_img']
         
+        # Extract visibility if available
+        left_hand_vis_ego = data_batch.get('left_hand_visibility_ego', None)
+        left_hand_vis_3rd = data_batch.get('left_hand_visibility_3rd', None)
+        right_hand_vis_ego = data_batch.get('right_hand_visibility_ego', None)
+        right_hand_vis_3rd = data_batch.get('right_hand_visibility_3rd', None)
+        
         # Reconstruct target dict
         target = {}
         for key in list(data_batch.keys()):
             if key.startswith('smplx_'):
                 param_name = key.replace('smplx_', '')
                 target[param_name] = data_batch[key]
+        
+        # Add 6D rotation targets if available
+        if 'global_orient_6d' in data_batch:
+            target['global_orient_6d'] = data_batch['global_orient_6d']
+        if 'body_pose_6d' in data_batch:
+            target['body_pose_6d'] = data_batch['body_pose_6d']
+        if 'left_hand_pose_6d' in data_batch:
+            target['left_hand_pose_6d'] = data_batch['left_hand_pose_6d']
+        if 'right_hand_pose_6d' in data_batch:
+            target['right_hand_pose_6d'] = data_batch['right_hand_pose_6d']
         
         target_weight = data_batch.get('smplx_params_weight', None)
         img_metas = data_batch.get('img_metas', None)
@@ -133,7 +149,13 @@ class DualViewJointPoseWithHand(DualViewJointPose):
             target=target,
             target_weight=target_weight,
             img_metas=img_metas,
-            return_loss=True
+            return_loss=True,
+            left_hand_vis_ego=left_hand_vis_ego,
+            left_hand_vis_3rd=left_hand_vis_3rd,
+            right_hand_vis_ego=right_hand_vis_ego,
+            right_hand_vis_3rd=right_hand_vis_3rd,
+            # Pass raw data_batch to forward to extract joint GTs
+            data_batch=data_batch
         )
         
         # Parse losses
@@ -156,6 +178,12 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         right_hand_ego_img = data_batch['right_hand_ego_img']
         right_hand_third_img = data_batch['right_hand_third_img']
         
+        # Extract visibility if available
+        left_hand_vis_ego = data_batch.get('left_hand_visibility_ego', None)
+        left_hand_vis_3rd = data_batch.get('left_hand_visibility_3rd', None)
+        right_hand_vis_ego = data_batch.get('right_hand_visibility_ego', None)
+        right_hand_vis_3rd = data_batch.get('right_hand_visibility_3rd', None)
+        
         img_metas = data_batch.get('img_metas', None)
         
         # Reconstruct target dict
@@ -164,6 +192,16 @@ class DualViewJointPoseWithHand(DualViewJointPose):
             if key.startswith('smplx_'):
                 param_name = key.replace('smplx_', '')
                 target[param_name] = data_batch[key]
+
+        # Add 6D rotation targets if available
+        if 'global_orient_6d' in data_batch:
+            target['global_orient_6d'] = data_batch['global_orient_6d']
+        if 'body_pose_6d' in data_batch:
+            target['body_pose_6d'] = data_batch['body_pose_6d']
+        if 'left_hand_pose_6d' in data_batch:
+            target['left_hand_pose_6d'] = data_batch['left_hand_pose_6d']
+        if 'right_hand_pose_6d' in data_batch:
+            target['right_hand_pose_6d'] = data_batch['right_hand_pose_6d']
         
         target_weight = data_batch.get('smplx_params_weight', None)
         
@@ -175,7 +213,11 @@ class DualViewJointPoseWithHand(DualViewJointPose):
             target=target,
             target_weight=target_weight,
             img_metas=img_metas,
-            return_loss=True
+            return_loss=True,
+            left_hand_vis_ego=left_hand_vis_ego,
+            left_hand_vis_3rd=left_hand_vis_3rd,
+            right_hand_vis_ego=right_hand_vis_ego,
+            right_hand_vis_3rd=right_hand_vis_3rd
         )
         
         # 2. Get predictions
@@ -185,7 +227,11 @@ class DualViewJointPoseWithHand(DualViewJointPose):
                 left_hand_ego_img, left_hand_third_img,
                 right_hand_ego_img, right_hand_third_img,
                 img_metas=img_metas,
-                return_loss=False
+                return_loss=False,
+                left_hand_vis_ego=left_hand_vis_ego,
+                left_hand_vis_3rd=left_hand_vis_3rd,
+                right_hand_vis_ego=right_hand_vis_ego,
+                right_hand_vis_3rd=right_hand_vis_3rd
             )
         
         # 3. Parse losses and add to results
@@ -243,7 +289,14 @@ class DualViewJointPoseWithHand(DualViewJointPose):
     def forward_train(self, pov_img, third_img, 
                       left_hand_ego_img, left_hand_third_img,
                       right_hand_ego_img, right_hand_third_img,
-                      target=None, target_weight=None, img_metas=None):
+                      target=None, target_weight=None, img_metas=None, **kwargs):
+        
+        # Extract visibility from kwargs
+        left_hand_vis_ego = kwargs.get('left_hand_vis_ego', None)
+        left_hand_vis_3rd = kwargs.get('left_hand_vis_3rd', None)
+        right_hand_vis_ego = kwargs.get('right_hand_vis_ego', None)
+        right_hand_vis_3rd = kwargs.get('right_hand_vis_3rd', None)
+        data_batch = kwargs.get('data_batch', None)
         
         # 1. POV stream
         pov_features = self._extract_tokens(self.pov_backbone, pov_img)
@@ -277,7 +330,9 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         # Inputs: LH_Ego, LH_3rd, [L_Hand_Init, Body_Token(detached)]
         lh_task_input = torch.cat([l_hand_token_init, body_token.detach()], dim=1)
         fused_lh_tokens = self.fusion_neck_left_hand(
-            left_hand_ego_tokens, left_hand_third_tokens, lh_task_input
+            left_hand_ego_tokens, left_hand_third_tokens, lh_task_input,
+            ego_visibility=left_hand_vis_ego,
+            third_visibility=left_hand_vis_3rd
         )
         l_hand_token_final = fused_lh_tokens[:, 0:1]
         
@@ -285,7 +340,9 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         # Inputs: RH_Ego, RH_3rd, [R_Hand_Init, Body_Token(detached)]
         rh_task_input = torch.cat([r_hand_token_init, body_token.detach()], dim=1)
         fused_rh_tokens = self.fusion_neck_right_hand(
-            right_hand_ego_tokens, right_hand_third_tokens, rh_task_input
+            right_hand_ego_tokens, right_hand_third_tokens, rh_task_input,
+            ego_visibility=right_hand_vis_ego,
+            third_visibility=right_hand_vis_3rd
         )
         r_hand_token_final = fused_rh_tokens[:, 0:1]
         
@@ -302,7 +359,17 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         target_joints_3d_left_hand = None
         target_joints_3d_right_hand = None
         
-        if img_metas is not None:
+        # Try to extract from data_batch first (preferred)
+        if data_batch is not None:
+            if 'smplx_body_joints' in data_batch:
+                target_joints_3d_body = data_batch['smplx_body_joints']
+            if 'left_hand_local_joints' in data_batch:
+                target_joints_3d_left_hand = data_batch['left_hand_local_joints']
+            if 'right_hand_local_joints' in data_batch:
+                target_joints_3d_right_hand = data_batch['right_hand_local_joints']
+        
+        # Fallback to img_metas (legacy)
+        if target_joints_3d_body is None and img_metas is not None:
             if hasattr(img_metas, 'data'):
                 img_metas = img_metas.data
             
@@ -345,6 +412,12 @@ class DualViewJointPoseWithHand(DualViewJointPose):
                      right_hand_ego_img, right_hand_third_img,
                      img_metas=None, **kwargs):
         
+        # Extract visibility from kwargs
+        left_hand_vis_ego = kwargs.get('left_hand_vis_ego', None)
+        left_hand_vis_3rd = kwargs.get('left_hand_vis_3rd', None)
+        right_hand_vis_ego = kwargs.get('right_hand_vis_ego', None)
+        right_hand_vis_3rd = kwargs.get('right_hand_vis_3rd', None)
+        
         # 1. Extract features
         pov_features = self._extract_tokens(self.pov_backbone, pov_img)
         third_features, task_tokens = self.third_backbone(third_img)
@@ -374,14 +447,18 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         # 2.2 Left Hand Fusion
         lh_task_input = torch.cat([l_hand_token_init, body_token.detach()], dim=1)
         fused_lh_tokens = self.fusion_neck_left_hand(
-            left_hand_ego_tokens, left_hand_third_tokens, lh_task_input
+            left_hand_ego_tokens, left_hand_third_tokens, lh_task_input,
+            ego_visibility=left_hand_vis_ego,
+            third_visibility=left_hand_vis_3rd
         )
         l_hand_token_final = fused_lh_tokens[:, 0:1]
         
         # 2.3 Right Hand Fusion
         rh_task_input = torch.cat([r_hand_token_init, body_token.detach()], dim=1)
         fused_rh_tokens = self.fusion_neck_right_hand(
-            right_hand_ego_tokens, right_hand_third_tokens, rh_task_input
+            right_hand_ego_tokens, right_hand_third_tokens, rh_task_input,
+            ego_visibility=right_hand_vis_ego,
+            third_visibility=right_hand_vis_3rd
         )
         r_hand_token_final = fused_rh_tokens[:, 0:1]
         
@@ -398,6 +475,8 @@ class DualViewJointPoseWithHand(DualViewJointPose):
         
         # 4. Format results for evaluation (match BedlamDualViewDataset expectations)
         results = {}
+        B = pov_img.shape[0]
+        results['batch_size'] = B
         
         # Map model outputs to dataset expected keys
         if 'body_joints_3d' in output:
@@ -414,6 +493,14 @@ class DualViewJointPoseWithHand(DualViewJointPose):
             results['smplx_params'] = {
                 'shape': output['shape'].cpu().numpy()
             }
+
+        # Add IKNet rotation outputs
+        if 'pred_body_rot' in output:
+            results['pred_body_rot'] = output['pred_body_rot'].cpu().numpy()
+        if 'pred_lhand_rot' in output:
+            results['pred_lhand_rot'] = output['pred_lhand_rot'].cpu().numpy()
+        if 'pred_rhand_rot' in output:
+            results['pred_rhand_rot'] = output['pred_rhand_rot'].cpu().numpy()
 
         # 5. Extract GT joints if available (for evaluation)
         if img_metas is not None:
@@ -448,6 +535,33 @@ class DualViewJointPoseWithHand(DualViewJointPose):
                     ])
                     results['keypoints_3d_right_hand_gt'] = gt_right  # (B, 15, 3)
                 
+                # GT SMPLX params (for rotation evaluation)
+                if 'smplx_params' in img_metas[0]:
+                    gt_smplx_batch = {}
+                    keys = img_metas[0]['smplx_params'].keys()
+                    for k in keys:
+                        vals = [meta['smplx_params'][k] for meta in img_metas]
+                        gt_smplx_batch[k] = np.stack([
+                            v if isinstance(v, np.ndarray) else v.cpu().numpy()
+                            for v in vals
+                        ])
+                    results['smplx_params_gt'] = gt_smplx_batch
+
+                # GT 6D Rotations (from PKL, matching training)
+                if 'global_orient_6d' in img_metas[0]:
+                    vals = [meta['global_orient_6d'] for meta in img_metas]
+                    results['global_orient_6d_gt'] = np.stack([
+                        v if isinstance(v, np.ndarray) else v.cpu().numpy()
+                        for v in vals
+                    ])
+                
+                if 'body_pose_6d' in img_metas[0]:
+                    vals = [meta['body_pose_6d'] for meta in img_metas]
+                    results['body_pose_6d_gt'] = np.stack([
+                        v if isinstance(v, np.ndarray) else v.cpu().numpy()
+                        for v in vals
+                    ])
+
                 # Add image paths
                 results['pov_image_paths'] = [
                     meta.get('pov_image_file', '') for meta in img_metas

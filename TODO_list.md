@@ -10,6 +10,108 @@
   - 甚至可以拿real world的3rd image和ego image来做一些mixture fine-tune
 - model
   - 首先整理一下val的计算，现在有些重复的，也有些不知道到底跟weight有没有关系
+  - 
+
+## 1.9
+- 首先先解决一下显著的loss_ik_body这个metrics看起来在train和eval的时候显著不统一
+- 然后整理一下model，清理之前不合理的部分
+  - 调整cross-view neck的input，加上bbox位置信息（具体就把bbox用mlp embedding成一个token，然后concat进input）
+    - body的那个，要加上3rd bbox的信息
+    - hand的两个，各自加上各自双视角的bbox位置信息
+  - 改一下joints output set结构
+    - body的部分不加finger tips，这部分就完全由body的model来预测（因为后期反正要拼起来，所以没必要）。
+    - 然后hand的部分就是去预测手的上的15个，以wrist为原点，不需要加elbow了
+    - 为了后面的iknet处理方便，可以先把他们拼为一个整体whole-body joints, 且这样是没有冗余的（不像之前有重复的elbow和个别手的joints预测）
+  - 改一下iknet的结构
+    - 由于前面把hand和body的joints 输出拼在一起为whole-body joints了，因此iknet的input就可以根据下面的需求对这个whole-body joints进行拆分
+    - 然后iknet改为分开的3个网络，其中body iknet接受的input joints set是：仍是25个body部分的，外加每只手的index1和pinky1. 共29个。输出就是body的global ori和21个joint的rot（即所有body部分的params）
+    - 左右手的iknet则是各自接受15个joint pos外加一个elbow，输出各自的hand 45维表示（下面的pca的数据准备好后再改为pca 12维表示）
+- 清理数据
+  - 我先去确认投影为什么不准的问题
+  - 然后是pipi说的手腕少一个自由度的问题，看看这个数据里如何
+  - 最好去洗一下数据，改成neutral的，这样iknet更有道理，因为anyway我们的那个physics character是没区别的
+  - 然后验证一下hand的多样性问题，最好转换为pca表示（当然也要看后面的protomotion那里好不好支持）
+
+## 1.5
+- 考虑修正一些东西
+  - bbox能input到model，iknet的input表示（关节数手和身体独立，独立网络输出），loss权重，男女的shape问题（最好换成统一的smplx模型）
+- 数据
+  - 继续验证手的多样性
+  - 3rd的手的分辨率需要更高，并且多使用GRAB
+
+## 1.4
+- 帧对齐
+  - 例如rp的seq_000741, npz和blender都是162帧，unreal只有0-158共159帧
+    - 初步判断是unreal id+2=blender id，也就是image 121对应的是blender 123, 但blender是从1开始编号的，因此实际上blender的123对应的是npz的122
+    - 从头看也是对的 unreal的-1对应blender的1, 即npz的0
+    - 用了另一个例子也是这样的，即image的0对应blender的2, 即npz的1
+- 投影的问题
+  - 首先crop要再大一点，需要cover手指尖端，然后最好告诉其手的位置
+
+## 12.23
+- check render 
+  - 首先是用3D check id对齐的问题
+  - 然后是两个view 2D投影为什么有时候对不齐
+  - 第三是衣服和环境，如何更diversity能贴近现实，动态模糊，曝光
+  - fisheye的视角， 两个相机的random. 
+  - 然后是组会讨论一下我想用real data再render另一个视角来finetune的事情
+
+## 12.22
+- 今天在这个repo里，主要需要做的就是两件事
+  - 把IKNet接入model
+    - 但要确保train iknet的数据（即smplx FK后的操作得到的数据形式）与preprocess中的joint pos的处理是完全一致的
+    - 然后检查是不是两部分预训练被正确load了，
+
+## 12.18
+- 投影严格性的问题未解决
+  - frame id对齐最好是对着unreal和blender的画面进行严格看
+  - 保证了这个再来检查投影的问题
+- 之前使用visibility对hand token进行加权的实验(20251211_131842)
+  - 导致了左手不收敛，右手收敛，但右手结果也不如之前
+    - 我分析可能在于并没有必要去影响那些包含了大部分手的情况，比较我们的遮挡计算本身并不严谨
+    - 因此如果加权导致attention的过程被外部的结果影响 反而不稳定
+  - 我们现在检查一下数据，如果数据看起来相对可靠，那么就只去把那些被完全挡住的情况进行mask，从而不影响其他情况
+    - 数据的情况是大概每个视角60%-70%的手是完全可见的，但3rd的手是完全不可见的比例大概在20%左右，而ego的手完全不可见的比例大概在7%左右。这也说明partial可见在ego中很多，要到35%，但实际上可能没有这么高而是我们不严格的visibility计算导致的
+    - 我们怀疑是这部分partial可见的情况把这个值交给model反而干扰了，因此去掉这些应用
+    - 20251218_225753
+      - 这个结果似乎是更好的，收敛的更好，且20个epoch看起来也还没完全训完，说明比较稳定
+
+## 12.11 TODO
+!!!!!!!!  2d projection still并不准确 为什么？
+- double check fisheye/ 3rd camera model
+- 用3D 来验证是不是数据真的对齐了
+
+## 12.8-10
+- 试了一下最简单的不用label直接随机灰度mask input
+  - 似乎是有帮助的，只是
+  - 进一步我们加label处理（我觉得应该不太复杂），要不然就不管让模型自己学（或者再搜一搜更靠谱的方法）
+  - 明天上午加一下label，进行训练
+  - 另外更重要的关注的点：既然现在的问题在于它能很好的表示手的方向，只是手指动作总是不对
+    - 一是可能是数据的表示问题，就是这种global的3D points表示并不适合手部的细节，global的朝向主导了优化而手指的细节被忽略了（就像之前在body那里发现的那样）
+    - 另一个更有可能就是data distribution本身的问题，就是数据本身手部的动作变化不够丰富，大都以放松为主
+      - 这个有个方便的解决，就是我们拿mano渲染，来特别的训练这个hand部分
+  - 我发现之前看错了
+    - 实际上noise 结果的是用vitpose去初始化hand backbone的,而不是mask的
+    - 因此首先说明我们单独处理hand的这个ppl肯定是非常有意义的，而且使用的这个ckp也确实是比较合适的
+  - 现在我做一个对比实验，就是hand部分不引入任何body的那个token，纯hand单独处理，看看结果如何
+    - work_dirs/bedlam_dual_view_joint_train/20251210_150618
+    - 如果结果差不多的话，那么我们完全可以分离的看这个问题，直接用mano渲染来训hand部分
+    - 实验结果
+      - 如果不加body token, hand的结果再次不收敛了
+      - 可能的原因在于我们没给过hand crop的位置信息给model
+        - 这样model其实完全不懂hand在图像中的位置，而fisheye 图片中位置会严重影响hand的投影，而又有很大比例3rd view中hand是看不到的，所以崩掉了，因此我猜测其实只需要给出hand crop的位置信息就可以了
+      - 明天试一下给hand crop位置的实验
+- 加labeled hand visibility的实验
+  - 
+
+TODO:
+- hand label加入transformer
+- 去问kemeng要机器渲染，再问它们disk的事情
+- 看一下那个讨论sim 2 real的问题paper https://arxiv.org/pdf/2312.02672
+- 再查一下hand pose estimation中有没有讨论表示的问题，比如hamer等都是直接输出params的，是不是说明输出3D joint pos不好呢
+  - hand 这篇 45d到12d pca的问题
+- 检查一下fisheye，我们到底用没用对那些重投影之类的，之前model报缺的是什么
+
 
 ## 12.1
 - 实验

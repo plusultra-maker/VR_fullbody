@@ -1,4 +1,4 @@
-tensorboard --logdir work_dirs/bedlam_dual_view_train/20251102_231502 --port 6005
-tensorboard --logdir work_dirs/bedlam_dual_view_train/20251106_235907 --port 6006
-tensorboard --logdir work_dirs/bedlam_dual_view_joint_train/20251126_011631 --port 6007
-tensorboard --logdir work_dirs/bedlam_dual_view_joint_train/20251127_211853 --port 6008
+tensorboard --logdir work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged/20260105_160807 --port 6005
+tensorboard --logdir work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet/20251223_023643 --port 6006
+tensorboard --logdir work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet/20251222_195654 --port 6007
+tensorboard --logdir work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged/20260108_202328 --port 6008

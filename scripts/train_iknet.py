@@ -160,7 +160,8 @@ class AMASS_SMPLX_Dataset(Dataset):
             try:
                 # Try standard create
                 # smplx.create expects model_path to be the folder containing the model files
-                return smplx.create(smplx_model_dir, model_type='smplx', gender=gender, use_pca=False, batch_size=1)
+                # We use use_pca=False and flat_hand_mean=True to ensure we work with full axis-angle rotations
+                return smplx.create(smplx_model_dir, model_type='smplx', gender=gender, use_pca=False, flat_hand_mean=True, batch_size=1)
             except Exception as e:
                 print(f"Standard load failed for {gender}: {e}")
                 # Try loading specific file if it exists
@@ -172,7 +173,7 @@ class AMASS_SMPLX_Dataset(Dataset):
                     if os.path.exists(path):
                         print(f"Trying to load from file: {path}")
                         try:
-                            return smplx.SMPLX(model_path=path, gender=gender, use_pca=False, batch_size=1)
+                            return smplx.SMPLX(model_path=path, gender=gender, use_pca=False, flat_hand_mean=True, batch_size=1)
                         except Exception as e2:
                             print(f"Failed to load from {path}: {e2}")
                 return None
@@ -309,6 +310,8 @@ class AMASS_SMPLX_Dataset(Dataset):
                 rhand_pose_pca = poses[120:165]
                 
                 # Convert Hand PCA to Rotation (Axis-Angle)
+                # Note: AMASS data is stored as PCA, so we convert it to full axis-angle rotation here.
+                # The resulting lhand_pose_rot is the full 45-dim rotation vector (including mean).
                 lhand_pose_rot = self.pca_to_rot(lhand_pose_pca, gender, 'left')
                 rhand_pose_rot = self.pca_to_rot(rhand_pose_pca, gender, 'right')
                 
@@ -325,7 +328,7 @@ class AMASS_SMPLX_Dataset(Dataset):
                 global_orient_new = r_new.as_rotvec()
                 
                 # Prepare params for SMPLX forward
-                # We need to pass full rotation for hands since we initialized with use_pca=False
+                # We need to pass full rotation for hands since we initialized with use_pca=False and flat_hand_mean=True
                 # But wait, smplx.create(..., use_pca=False) expects 'body_pose' (21*3) and 'left_hand_pose' (15*3)
                 
                 torch_params = {
@@ -352,16 +355,16 @@ class AMASS_SMPLX_Dataset(Dataset):
                 rhand_joints = extract_right_hand_local_joints(joints) # (16, 3)
                 
                 # Add noise for robustness (Denoising)
-                # Body: 2cm (0.02m) noise, except root (index 0)
-                body_noise = np.random.normal(scale=0.02, size=body_joints.shape)
+                # Body: 3cm (0.03m) noise, except root (index 0)
+                body_noise = np.random.normal(scale=0.03, size=body_joints.shape)
                 body_noise[0] = 0.0 # Keep pelvis at origin
                 body_joints += body_noise
                 
-                # Hands: 0.5cm (0.005m) noise
-                lhand_noise = np.random.normal(scale=0.005, size=lhand_joints.shape)
+                # Hands: 1cm  noise
+                lhand_noise = np.random.normal(scale=0.01, size=lhand_joints.shape)
                 lhand_joints += lhand_noise
                 
-                rhand_noise = np.random.normal(scale=0.005, size=rhand_joints.shape)
+                rhand_noise = np.random.normal(scale=0.01, size=rhand_joints.shape)
                 rhand_joints += rhand_noise
                 
                 # Prepare GT (6D Rotations)
@@ -374,14 +377,13 @@ class AMASS_SMPLX_Dataset(Dataset):
                 # Body Pose 6D
                 body_pose_6d = axis_angle_to_6d(body_pose.reshape(-1, 3)).flatten() # (21*6,)
                 
-                # Hand Pose 6D
-                lhand_pose_6d = axis_angle_to_6d(lhand_pose_rot.reshape(-1, 3)).flatten() # (15*6,)
-                rhand_pose_6d = axis_angle_to_6d(rhand_pose_rot.reshape(-1, 3)).flatten() # (15*6,)
+                # Hand Pose (Axis-Angle, 45 dims)
+                # We use the original axis-angle representation to match the main pipeline's preprocessing
                 
                 # Concatenate Targets
                 target_body = np.concatenate([global_orient_6d, body_pose_6d]) # (132,)
-                target_lhand = lhand_pose_6d # (90,)
-                target_rhand = rhand_pose_6d # (90,)
+                target_lhand = lhand_pose_rot # (45,)
+                target_rhand = rhand_pose_rot # (45,)
                 
                 # Flatten Inputs
                 input_body = np.concatenate([betas, body_joints.flatten()]) # 10 + 29*3 = 97
@@ -447,20 +449,20 @@ class IKNet(nn.Module):
         
         # Left Hand MLP
         # Input: Shape(10) + HandJoints(16*3) = 58
-        # Output: Hand(15*6) = 90
+        # Output: Hand(15*3) = 45 (Axis-Angle)
         self.left_hand_mlp = MLP(
             input_dim=10 + config['num_hand_joints'] * 3,
-            output_dim=15 * 6,
+            output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )
         
         # Right Hand MLP
         # Input: Shape(10) + HandJoints(16*3) = 58
-        # Output: Hand(15*6) = 90
+        # Output: Hand(15*3) = 45 (Axis-Angle)
         self.right_hand_mlp = MLP(
             input_dim=10 + config['num_hand_joints'] * 3,
-            output_dim=15 * 6,
+            output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )

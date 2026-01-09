@@ -4,7 +4,7 @@ source ~/miniconda3/bin/activate VR_egowholemocap
 
 # Define paths
 CONFIG="configs/egofullbody/bedlam_dual_view_joint_test_with_hand.py"
-CHECKPOINT="work_dirs/bedlam_dual_view_joint_train/20251127_211853/latest.pth"
+CHECKPOINT="work_dirs/bedlam_dual_view_joint_train/20251202_010941/latest.pth"
 RESULT_FILE="visualizations/joint_val_predictions/val_predictions.pkl"
 
 # Run Test

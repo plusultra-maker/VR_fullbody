@@ -167,3 +167,43 @@ class CollectDualWithHand:
             data['img_metas'] = DC(img_metas, cpu_only=True)
             
         return data
+
+@PIPELINES.register_module()
+class RandomMaskHandImage:
+    """
+    Randomly mask hand images to simulate occlusion or missing data.
+    Only applies to hand images (left/right, ego/third).
+    
+    Args:
+        prob (float): Probability of masking happening for a hand side.
+        mask_type (str): 'gray' or 'noise'.
+    """
+    def __init__(self, prob=0.5, mask_type='gray'):
+        self.prob = prob
+        self.mask_type = mask_type
+        
+    def _mask_img(self, img):
+        h, w, c = img.shape
+        if self.mask_type == 'gray':
+            return np.full((h, w, c), 128, dtype=np.uint8)
+        elif self.mask_type == 'noise':
+            return np.random.randint(0, 256, (h, w, c), dtype=np.uint8)
+        return img
+
+    def __call__(self, results: dict) -> dict:
+        # Left Hand
+        if np.random.rand() < self.prob:
+            # Choose one view to mask
+            if np.random.rand() < 0.5:
+                results['left_hand_ego_img'] = self._mask_img(results['left_hand_ego_img'])
+            else:
+                results['left_hand_third_img'] = self._mask_img(results['left_hand_third_img'])
+                
+        # Right Hand
+        if np.random.rand() < self.prob:
+            if np.random.rand() < 0.5:
+                results['right_hand_ego_img'] = self._mask_img(results['right_hand_ego_img'])
+            else:
+                results['right_hand_third_img'] = self._mask_img(results['right_hand_third_img'])
+                
+        return results
