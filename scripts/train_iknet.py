@@ -34,16 +34,18 @@ CONFIG = {
     'data_root': '/home/boyang_intern/images/gendered_ground_truth',
     'smplx_model_dir': '/home/boyang_intern/VR_fullbody/human_models',
     'batch_size': 64,
-    'num_workers': 0,
+    'num_workers': 4, # Increased workers for faster dataloading
     'lr': 1e-4,
-    'epochs': 10,
-    'save_dir': 'checkpoints/iknet_pretrain',
+    'epochs': 40, # Increased epochs for better performance
+    'save_dir': os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'checkpoints/iknet_pretrain'), # Absolute path
     'device': 'cuda' if torch.cuda.is_available() else 'cpu',
     'hidden_dim': 512,
     'num_layers': 3,
     # Input Joint Counts (matches updated preprocess logic)
     'num_body_joints': 29,
     'num_hand_joints': 16,
+    # Gender encoding (one-hot: male=[1,0], female=[0,1])
+    'gender_dim': 2,
 }
 
 # ============================================================================
@@ -90,7 +92,10 @@ def extract_body_joints(smplx_joints):
     wholebody = wholebody - pelvis
     
     body_basic = wholebody[:25]
-    hand_indices = [25, 31, 40, 36]
+    # Hand Indices (SMPLX):
+    # Left: 25(Index1), 31(Pinky1)
+    # Right: 40(Index1), 46(Pinky1)
+    hand_indices = [25, 31, 40, 46]
     hand_kps = wholebody[hand_indices]
     
     return np.concatenate([body_basic, hand_kps], axis=0)
@@ -198,38 +203,8 @@ class AMASS_SMPLX_Dataset(Dataset):
 
         print(f"Loaded models: {list(self.smplx_models.keys())}")
 
-        # Pre-load PCA components for hand conversion (PCA -> Rot)
-        # Since we init models with use_pca=False, they might not have components loaded.
-        # We load them manually from the npz files.
-        self.hand_pca_comps = {}
-        for gender in ['male', 'female']:
-            if gender in self.smplx_models:
-                # Try to find the model file
-                model_path = None
-                candidates = [
-                    os.path.join(smplx_model_dir, "smplx", f"SMPLX_{gender.upper()}.npz"),
-                    os.path.join(smplx_model_dir, f"SMPLX_{gender.upper()}.npz"),
-                ]
-                for p in candidates:
-                    if os.path.exists(p):
-                        model_path = p
-                        break
-                
-                if model_path:
-                    try:
-                        mdata = np.load(model_path, allow_pickle=True)
-                        # Keys in SMPLX npz: 'hands_componentsl', 'hands_componentsr', 'hands_meanl', 'hands_meanr'
-                        self.hand_pca_comps[gender] = {
-                            'left': mdata['hands_componentsl'],
-                            'right': mdata['hands_componentsr'],
-                            'mean_l': mdata['hands_meanl'],
-                            'mean_r': mdata['hands_meanr']
-                        }
-                        print(f"Successfully loaded PCA components for {gender} from {model_path}")
-                    except Exception as e:
-                        print(f"Failed to load PCA components for {gender}: {e}")
-                else:
-                    print(f"Could not find model file to load PCA components for {gender}")
+        # Note: Preprocess script uses raw 45-dim axis-angle input for hands directly.
+        # No PCA conversion is needed as per user instructions and preprocess logic.
 
     def __len__(self):
         return len(self.npz_files)
@@ -265,13 +240,11 @@ class AMASS_SMPLX_Dataset(Dataset):
             
             try:
                 # Determine gender from path or data
-                # Path example: .../male_37_nl_6248/...
                 if 'female' in npz_path:
                     gender = 'female'
                 elif 'male' in npz_path:
                     gender = 'male'
                 else:
-                    # Skip if gender cannot be determined or is neutral
                     attempts += 1
                     continue
                 
@@ -288,15 +261,6 @@ class AMASS_SMPLX_Dataset(Dataset):
                 frame_idx = np.random.randint(0, n_frames)
                 
                 # Extract params
-                # poses: (N, 165)
-                # [0:3] global_orient
-                # [3:66] body_pose (21*3)
-                # [66:69] jaw
-                # [69:72] leye
-                # [72:75] reye
-                # [75:120] lhand (45)
-                # [120:165] rhand (45)
-                
                 poses = data['poses'][frame_idx]
                 betas = data['betas'][:10]
                 trans = data['trans'][frame_idx]
@@ -306,31 +270,20 @@ class AMASS_SMPLX_Dataset(Dataset):
                 jaw_pose = poses[66:69]
                 leye_pose = poses[69:72]
                 reye_pose = poses[72:75]
-                lhand_pose_pca = poses[75:120]
-                rhand_pose_pca = poses[120:165]
+                # Hands are already 45-dim axis-angle in our data
+                lhand_pose_rot = poses[75:120]
+                rhand_pose_rot = poses[120:165]
                 
-                # Convert Hand PCA to Rotation (Axis-Angle)
-                # Note: AMASS data is stored as PCA, so we convert it to full axis-angle rotation here.
-                # The resulting lhand_pose_rot is the full 45-dim rotation vector (including mean).
-                lhand_pose_rot = self.pca_to_rot(lhand_pose_pca, gender, 'left')
-                rhand_pose_rot = self.pca_to_rot(rhand_pose_pca, gender, 'right')
-                
-                # Augment Global Orient with Random Yaw
-                # Generate random yaw (0 to 360 degrees)
+                # Augment Global Orient with Random Yaw (Data Augmentation)
                 yaw_deg = np.random.uniform(0, 360)
                 yaw_rad = np.radians(yaw_deg)
                 
-                # R_new = R_yaw * R_old
-                # Note: SMPLX global orient is axis-angle.
                 r_old = R.from_rotvec(global_orient)
                 r_yaw = R.from_rotvec([0, yaw_rad, 0]) # Rotate around Y axis
                 r_new = r_yaw * r_old
                 global_orient_new = r_new.as_rotvec()
                 
                 # Prepare params for SMPLX forward
-                # We need to pass full rotation for hands since we initialized with use_pca=False and flat_hand_mean=True
-                # But wait, smplx.create(..., use_pca=False) expects 'body_pose' (21*3) and 'left_hand_pose' (15*3)
-                
                 torch_params = {
                     'betas': torch.tensor(betas, dtype=torch.float32).unsqueeze(0),
                     'global_orient': torch.tensor(global_orient_new, dtype=torch.float32).unsqueeze(0),
@@ -355,40 +308,35 @@ class AMASS_SMPLX_Dataset(Dataset):
                 rhand_joints = extract_right_hand_local_joints(joints) # (16, 3)
                 
                 # Add noise for robustness (Denoising)
-                # Body: 3cm (0.03m) noise, except root (index 0)
                 body_noise = np.random.normal(scale=0.03, size=body_joints.shape)
                 body_noise[0] = 0.0 # Keep pelvis at origin
                 body_joints += body_noise
                 
-                # Hands: 1cm  noise
                 lhand_noise = np.random.normal(scale=0.01, size=lhand_joints.shape)
                 lhand_joints += lhand_noise
                 
                 rhand_noise = np.random.normal(scale=0.01, size=rhand_joints.shape)
                 rhand_joints += rhand_noise
                 
-                # Prepare GT (6D Rotations)
-                # Body: Global (1) + Body (21) = 22 rotations -> 22 * 6 = 132
-                # Hands: 15 rotations -> 15 * 6 = 90
-                
-                # Global Orient 6D
+                # Prepare GT (6D for body, Axis-Angle for hands)
                 global_orient_6d = axis_angle_to_6d(global_orient_new) # (6,)
-                
-                # Body Pose 6D
                 body_pose_6d = axis_angle_to_6d(body_pose.reshape(-1, 3)).flatten() # (21*6,)
-                
-                # Hand Pose (Axis-Angle, 45 dims)
-                # We use the original axis-angle representation to match the main pipeline's preprocessing
                 
                 # Concatenate Targets
                 target_body = np.concatenate([global_orient_6d, body_pose_6d]) # (132,)
                 target_lhand = lhand_pose_rot # (45,)
                 target_rhand = rhand_pose_rot # (45,)
                 
-                # Flatten Inputs
-                input_body = np.concatenate([betas, body_joints.flatten()]) # 10 + 29*3 = 97
-                input_lhand = np.concatenate([betas, lhand_joints.flatten()]) # 10 + 16*3 = 58
-                input_rhand = np.concatenate([betas, rhand_joints.flatten()]) # 10 + 16*3 = 58
+                # Gender One-Hot Encoding (Male=[1,0], Female=[0,1])
+                if gender == 'male':
+                    gender_encoding = np.array([1.0, 0.0], dtype=np.float32)
+                else:  # female
+                    gender_encoding = np.array([0.0, 1.0], dtype=np.float32)
+                
+                # Flatten Inputs (Shape + Joints + Gender)
+                input_body = np.concatenate([betas, body_joints.flatten(), gender_encoding]) # 10 + 29*3 + 2 = 99
+                input_lhand = np.concatenate([betas, lhand_joints.flatten(), gender_encoding]) # 10 + 16*3 + 2 = 60
+                input_rhand = np.concatenate([betas, rhand_joints.flatten(), gender_encoding]) # 10 + 16*3 + 2 = 60
                 
                 return {
                     'input_body': torch.tensor(input_body, dtype=torch.float32),
@@ -400,12 +348,11 @@ class AMASS_SMPLX_Dataset(Dataset):
                 }
                 
             except Exception as e:
-                # print(f"Error loading {npz_path}: {e}")
                 attempts += 1
                 continue
         
-        # If we failed all attempts
-        raise RuntimeError(f"Failed to load any valid sample after {max_attempts} attempts")# ============================================================================
+        raise RuntimeError(f"Failed to load any valid sample after {max_attempts} attempts")
+# ============================================================================
 # Model
 # ============================================================================
 
@@ -438,30 +385,30 @@ class IKNet(nn.Module):
         super().__init__()
         
         # Body MLP
-        # Input: Shape(10) + BodyJoints(29*3) = 97
+        # Input: Shape(10) + BodyJoints(29*3) + Gender(2) = 99
         # Output: Global(6) + Body(21*6) = 132
         self.body_mlp = MLP(
-            input_dim=10 + config['num_body_joints'] * 3,
+            input_dim=10 + config['num_body_joints'] * 3 + config['gender_dim'],
             output_dim=6 + 21 * 6,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )
         
         # Left Hand MLP
-        # Input: Shape(10) + HandJoints(16*3) = 58
+        # Input: Shape(10) + HandJoints(16*3) + Gender(2) = 60
         # Output: Hand(15*3) = 45 (Axis-Angle)
         self.left_hand_mlp = MLP(
-            input_dim=10 + config['num_hand_joints'] * 3,
+            input_dim=10 + config['num_hand_joints'] * 3 + config['gender_dim'],
             output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )
         
         # Right Hand MLP
-        # Input: Shape(10) + HandJoints(16*3) = 58
+        # Input: Shape(10) + HandJoints(16*3) + Gender(2) = 60
         # Output: Hand(15*3) = 45 (Axis-Angle)
         self.right_hand_mlp = MLP(
-            input_dim=10 + config['num_hand_joints'] * 3,
+            input_dim=10 + config['num_hand_joints'] * 3 + config['gender_dim'],
             output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']

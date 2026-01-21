@@ -36,13 +36,26 @@ MO2CAP2_CHAINS = [
     [7, 11]            # hips connection
 ]
 
-# === Wholebody (55关节) 定义 ===
-WHOLEBODY_JOINT_NAMES = [
-    # 身体25个
+# === Body (25关节) 定义 ===
+BODY_JOINT_NAMES = [
     'pelvis', 'left_hip', 'right_hip', 'spine1', 'left_knee', 'right_knee',
     'spine2', 'left_ankle', 'right_ankle', 'spine3', 'left_foot', 'right_foot',
     'neck', 'left_collar', 'right_collar', 'head', 'left_shoulder', 'right_shoulder',
     'left_elbow', 'right_elbow', 'left_wrist', 'right_wrist', 'jaw', 'left_eye_smplx', 'right_eye_smplx',
+]
+
+# Body主链
+BODY_CHAINS = [
+    [0, 1, 4, 7, 10],  # pelvis -> left leg
+    [0, 2, 5, 8, 11],     # pelvis -> right leg
+    [0, 3, 6, 9, 12, 15], # pelvis -> spine -> head
+    [12, 13, 16, 18, 20], # neck -> left arm
+    [12, 14, 17, 19, 21], # neck -> right arm
+]
+
+# === Wholebody (55关节) 定义 ===
+# = Body(25) + Left Hand(15) + Right Hand(15)
+WHOLEBODY_JOINT_NAMES = BODY_JOINT_NAMES + [
     # 左手15
     'left_index1', 'left_index2', 'left_index3',
     'left_middle1', 'left_middle2', 'left_middle3',
@@ -79,16 +92,7 @@ right_hand_chains = [
     [21, 52, 53, 54],  # thumb
 ]
 
-# 身体主链
-body_chains = [
-    [0, 1, 4, 7, 10],  # pelvis -> left leg
-    [0, 2, 5, 8, 11],     # pelvis -> right leg
-    [0, 3, 6, 9, 12, 15], # pelvis -> spine -> head
-    [12, 13, 16, 18, 20], # neck -> left arm
-    [12, 14, 17, 19, 21], # neck -> right arm
-]
-
-WHOLEBODY_CHAINS = body_chains + left_hand_chains + right_hand_chains
+WHOLEBODY_CHAINS = BODY_CHAINS + left_hand_chains + right_hand_chains
 
 # === Hand Local Joints (15关节，wrist-local) 定义 ===
 HAND_LOCAL_JOINT_NAMES = [
@@ -171,6 +175,11 @@ def visualize_comparison(gt_joints, pred_joints, joint_type, title, output_file)
         connections = get_connections_from_chains(MO2CAP2_CHAINS)
         joint_names = MO2CAP2_JOINT_NAMES
         marker_size = 6
+    elif joint_type == 'body':
+        # ⭐ Body-only: 25 joints
+        connections = get_connections_from_chains(BODY_CHAINS)
+        joint_names = BODY_JOINT_NAMES
+        marker_size = 5
     elif joint_type == 'wholebody':
         connections = get_connections_from_chains(WHOLEBODY_CHAINS)
         joint_names = WHOLEBODY_JOINT_NAMES
@@ -323,6 +332,176 @@ def save_smplx_params(smplx_params, output_file):
     print(f"  ✅ Saved SMPLX params: {output_file}")
 
 
+def stitch_wholebody_joints(body_joints, left_hand_joints, right_hand_joints):
+    """
+    拼接body和hand joints为完整的wholebody (55 joints)
+    
+    Args:
+        body_joints: (25, 3) - pelvis-centered body joints
+        left_hand_joints: (15, 3) - wrist-local left hand joints
+        right_hand_joints: (15, 3) - wrist-local right hand joints
+    
+    Returns:
+        wholebody_joints: (55, 3) - Body(25) + Left Hand(15) + Right Hand(15)
+    """
+    body_joints = np.asarray(body_joints)
+    left_hand_joints = np.asarray(left_hand_joints)
+    right_hand_joints = np.asarray(right_hand_joints)
+    
+    # 获取wrist的全局位置
+    left_wrist_global = body_joints[20:21, :]  # (1, 3)
+    right_wrist_global = body_joints[21:22, :]  # (1, 3)
+    
+    # 将hand joints从wrist-local转换为global（pelvis-centered）
+    left_hand_global = left_hand_joints + left_wrist_global  # (15, 3)
+    right_hand_global = right_hand_joints + right_wrist_global  # (15, 3)
+    
+    # 拼接: Body(25) + Left Hand(15) + Right Hand(15) = 55
+    wholebody = np.concatenate([
+        body_joints,         # 0-24
+        left_hand_global,    # 25-39
+        right_hand_global    # 40-54
+    ], axis=0)
+    
+    return wholebody
+
+
+def generate_index_html(samples_info, output_dir):
+    """
+    生成index.html汇总页面
+    
+    Args:
+        samples_info: List of dicts containing sample information
+        output_dir: Output directory path
+    """
+    html_lines = []
+    html_lines.append("<!DOCTYPE html>")
+    html_lines.append("<html>")
+    html_lines.append("<head>")
+    html_lines.append("    <meta charset='UTF-8'>")
+    html_lines.append("    <title>Validation Predictions Visualization</title>")
+    html_lines.append("    <style>")
+    html_lines.append("        body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }")
+    html_lines.append("        h1 { color: #333; text-align: center; }")
+    html_lines.append("        .summary { background: white; padding: 20px; margin: 20px 0; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }")
+    html_lines.append("        table { width: 100%; border-collapse: collapse; background: white; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }")
+    html_lines.append("        th { background: #4CAF50; color: white; padding: 12px; text-align: left; }")
+    html_lines.append("        td { padding: 10px; border-bottom: 1px solid #ddd; }")
+    html_lines.append("        tr:hover { background: #f5f5f5; }")
+    html_lines.append("        .img-preview { max-width: 400px; height: auto; border-radius: 4px; }")
+    html_lines.append("        .links a { display: inline-block; margin: 2px 5px; padding: 5px 10px; background: #2196F3; color: white; text-decoration: none; border-radius: 4px; font-size: 12px; }")
+    html_lines.append("        .links a:hover { background: #0b7dda; }")
+    html_lines.append("        .error-val { color: #f44336; font-weight: bold; }")
+    html_lines.append("        .error-low { color: #4CAF50; }")
+    html_lines.append("        .error-mid { color: #FF9800; }")
+    html_lines.append("        .error-high { color: #f44336; }")
+    html_lines.append("    </style>")
+    html_lines.append("</head>")
+    html_lines.append("<body>")
+    html_lines.append("    <h1>🎨 Validation Predictions Visualization</h1>")
+    
+    # Summary statistics
+    html_lines.append("    <div class='summary'>")
+    html_lines.append(f"        <h2>📊 Summary</h2>")
+    html_lines.append(f"        <p><strong>Total Samples:</strong> {len(samples_info)}</p>")
+    
+    # Calculate average errors
+    body_errors = [s['body_mpjpe'] for s in samples_info if 'body_mpjpe' in s and s['body_mpjpe'] is not None]
+    lhand_errors = [s['left_hand_mpjpe'] for s in samples_info if 'left_hand_mpjpe' in s and s['left_hand_mpjpe'] is not None]
+    rhand_errors = [s['right_hand_mpjpe'] for s in samples_info if 'right_hand_mpjpe' in s and s['right_hand_mpjpe'] is not None]
+    wholebody_errors = [s['wholebody_mpjpe'] for s in samples_info if 'wholebody_mpjpe' in s and s['wholebody_mpjpe'] is not None]
+    
+    if body_errors:
+        html_lines.append(f"        <p><strong>Body MPJPE:</strong> {np.mean(body_errors):.4f} ± {np.std(body_errors):.4f} mm</p>")
+    if lhand_errors:
+        html_lines.append(f"        <p><strong>Left Hand MPJPE:</strong> {np.mean(lhand_errors):.4f} ± {np.std(lhand_errors):.4f} mm</p>")
+    if rhand_errors:
+        html_lines.append(f"        <p><strong>Right Hand MPJPE:</strong> {np.mean(rhand_errors):.4f} ± {np.std(rhand_errors):.4f} mm</p>")
+    if wholebody_errors:
+        html_lines.append(f"        <p><strong>Wholebody MPJPE:</strong> {np.mean(wholebody_errors):.4f} ± {np.std(wholebody_errors):.4f} mm</p>")
+    
+    html_lines.append("    </div>")
+    
+    # Samples table
+    html_lines.append("    <table>")
+    html_lines.append("        <thead>")
+    html_lines.append("            <tr>")
+    html_lines.append("                <th>#</th>")
+    html_lines.append("                <th>Sample ID</th>")
+    html_lines.append("                <th>Images</th>")
+    html_lines.append("                <th>MPJPE (mm)</th>")
+    html_lines.append("                <th>3D Visualizations</th>")
+    html_lines.append("            </tr>")
+    html_lines.append("        </thead>")
+    html_lines.append("        <tbody>")
+    
+    for idx, info in enumerate(samples_info):
+        sample_idx = info['sample_idx']
+        html_lines.append("            <tr>")
+        html_lines.append(f"                <td>{idx + 1}</td>")
+        html_lines.append(f"                <td style='font-size:11px;'>{sample_idx}</td>")
+        
+        # Images
+        html_lines.append("                <td>")
+        if info.get('image_file'):
+            rel_path = os.path.relpath(info['image_file'], output_dir)
+            html_lines.append(f"                    <a href='{rel_path}' target='_blank'><img src='{rel_path}' class='img-preview'></a>")
+        html_lines.append("                </td>")
+        
+        # MPJPE values
+        html_lines.append("                <td>")
+        
+        def error_class(val):
+            if val < 0.1: return 'error-low'
+            elif val < 1.0: return 'error-mid'
+            else: return 'error-high'
+        
+        if info.get('body_mpjpe') is not None:
+            err_class = error_class(info['body_mpjpe'])
+            html_lines.append(f"                    <div>Body: <span class='{err_class}'>{info['body_mpjpe']:.4f}</span></div>")
+        if info.get('left_hand_mpjpe') is not None:
+            err_class = error_class(info['left_hand_mpjpe'])
+            html_lines.append(f"                    <div>L.Hand: <span class='{err_class}'>{info['left_hand_mpjpe']:.4f}</span></div>")
+        if info.get('right_hand_mpjpe') is not None:
+            err_class = error_class(info['right_hand_mpjpe'])
+            html_lines.append(f"                    <div>R.Hand: <span class='{err_class}'>{info['right_hand_mpjpe']:.4f}</span></div>")
+        if info.get('wholebody_mpjpe') is not None:
+            err_class = error_class(info['wholebody_mpjpe'])
+            html_lines.append(f"                    <div><strong>Wholebody: <span class='{err_class}'>{info['wholebody_mpjpe']:.4f}</span></strong></div>")
+        
+        html_lines.append("                </td>")
+        
+        # 3D Visualization links
+        html_lines.append("                <td class='links'>")
+        if info.get('body_html'):
+            rel_path = os.path.relpath(info['body_html'], output_dir)
+            html_lines.append(f"                    <a href='{rel_path}' target='_blank'>Body</a>")
+        if info.get('left_hand_html'):
+            rel_path = os.path.relpath(info['left_hand_html'], output_dir)
+            html_lines.append(f"                    <a href='{rel_path}' target='_blank'>L.Hand</a>")
+        if info.get('right_hand_html'):
+            rel_path = os.path.relpath(info['right_hand_html'], output_dir)
+            html_lines.append(f"                    <a href='{rel_path}' target='_blank'>R.Hand</a>")
+        if info.get('wholebody_html'):
+            rel_path = os.path.relpath(info['wholebody_html'], output_dir)
+            html_lines.append(f"                    <a href='{rel_path}' target='_blank'><strong>Wholebody</strong></a>")
+        html_lines.append("                </td>")
+        
+        html_lines.append("            </tr>")
+    
+    html_lines.append("        </tbody>")
+    html_lines.append("    </table>")
+    html_lines.append("</body>")
+    html_lines.append("</html>")
+    
+    # Write to file
+    index_path = os.path.join(output_dir, 'index.html')
+    with open(index_path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(html_lines))
+    
+    print(f"\n✅ Generated index page: {index_path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description='Visualize validation predictions')
     parser.add_argument('--pkl', type=str, 
@@ -331,8 +510,10 @@ def main():
     parser.add_argument('--output-dir', type=str, 
                         default='./visualizations/val_predictions_viz',
                         help='Output directory for visualizations')
-    parser.add_argument('--samples', type=int, default=None,
-                        help='Number of samples to visualize (default: all)')
+    parser.add_argument('--samples', type=int, default=20,
+                        help='Number of random samples to visualize (default: 20)')
+    parser.add_argument('--seed', type=int, default=42,
+                        help='Random seed for sample selection')
     
     args = parser.parse_args()
     
@@ -343,9 +524,20 @@ def main():
     # 读取预测结果
     print(f"\n📂 Loading predictions from: {args.pkl}")
     with open(args.pkl, 'rb') as f:
-        samples = pickle.load(f)
+        all_samples = pickle.load(f)
     
-    print(f"   ✅ Loaded {len(samples)} samples")
+    print(f"   ✅ Loaded {len(all_samples)} samples")
+    
+    # 随机采样
+    if args.samples is not None and args.samples < len(all_samples):
+        import random
+        random.seed(args.seed)
+        indices = random.sample(range(len(all_samples)), args.samples)
+        samples = [all_samples[i] for i in sorted(indices)]
+        print(f"   🎲 Randomly selected {len(samples)} samples (seed={args.seed})")
+        print(f"      Selected indices: {sorted(indices)[:10]}{'...' if len(indices) > 10 else ''}")
+    else:
+        samples = all_samples
     
     # 创建输出目录
     output_dir = Path(args.output_dir)
@@ -359,39 +551,44 @@ def main():
     html_dir.mkdir(exist_ok=True)
     smplx_dir.mkdir(exist_ok=True)
     
-    # 决定要可视化的样本数量
-    num_samples = len(samples) if args.samples is None else min(args.samples, len(samples))
-    
-    print(f"\n🎯 Visualizing {num_samples} samples...")
+    print(f"\n🎯 Visualizing {len(samples)} samples...")
     print("=" * 80)
     
     # 统计误差
     mo2cap2_errors = []
+    body_errors = []
     wholebody_errors = []
     left_hand_errors = []
     right_hand_errors = []
     
-    for idx in range(num_samples):
+    # 用于生成index.html的信息
+    samples_info = []
+    
+    for idx in range(len(samples)):
         sample = samples[idx]
         sample_idx = sample.get('sample_idx', idx)
         
-        print(f"\n📍 Sample {idx + 1}/{num_samples} (index: {sample_idx})")
+        print(f"\n📍 Sample {idx + 1}/{len(samples)} (index: {sample_idx})")
         print("-" * 80)
+        
+        # 用于index.html的样本信息
+        sample_info = {'sample_idx': sample_idx}
         
         # 1. 可视化图片
         if 'pov_image_file' in sample and 'third_image_file' in sample:
             pov_path = sample['pov_image_file']
             third_path = sample['third_image_file']
             
-            output_img = images_dir / f'sample_{sample_idx:04d}_images.png'
+            output_img = images_dir / f'sample_{sample_idx}_images.png'
             visualize_images(pov_path, third_path, str(output_img))
+            sample_info['image_file'] = str(output_img)
         
-        # 2. 可视化Mo2Cap2关节
+        # 2. 可视化Mo2Cap2关节（如果有）
         if 'gt_joints_mo2cap2' in sample and 'pred_joints_mo2cap2' in sample:
             gt_mo2cap2 = sample['gt_joints_mo2cap2']
             pred_mo2cap2 = sample['pred_joints_mo2cap2']
             
-            output_html = html_dir / f'sample_{sample_idx:04d}_mo2cap2.html'
+            output_html = html_dir / f'sample_{sample_idx}_mo2cap2.html'
             mean_err, max_err = visualize_comparison(
                 gt_mo2cap2, pred_mo2cap2, 'mo2cap2',
                 f'Sample {sample_idx} - Mo2Cap2 (15 joints)',
@@ -400,12 +597,28 @@ def main():
             mo2cap2_errors.append(mean_err)
             print(f"     Mo2Cap2 MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
         
-        # 3. 可视化Wholebody关节
+        # 3. ⭐ 可视化Body关节（25 joints, pelvis-centered）
+        if 'gt_joints_body' in sample and 'pred_joints_body' in sample:
+            gt_body = sample['gt_joints_body']
+            pred_body = sample['pred_joints_body']
+            
+            output_html = html_dir / f'sample_{sample_idx}_body.html'
+            mean_err, max_err = visualize_comparison(
+                gt_body, pred_body, 'body',
+                f'Sample {sample_idx} - Body Only (25 joints, pelvis-centered)',
+                str(output_html)
+            )
+            body_errors.append(mean_err)
+            sample_info['body_mpjpe'] = mean_err
+            sample_info['body_html'] = str(output_html)
+            print(f"     Body MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
+        
+        # 4. 可视化Wholebody关节（如果有）
         if 'gt_joints_wholebody' in sample and 'pred_joints_wholebody' in sample:
             gt_wholebody = sample['gt_joints_wholebody']
             pred_wholebody = sample['pred_joints_wholebody']
             
-            output_html = html_dir / f'sample_{sample_idx:04d}_wholebody.html'
+            output_html = html_dir / f'sample_{sample_idx}_wholebody.html'
             mean_err, max_err = visualize_comparison(
                 gt_wholebody, pred_wholebody, 'wholebody',
                 f'Sample {sample_idx} - Wholebody (55 joints)',
@@ -414,42 +627,79 @@ def main():
             wholebody_errors.append(mean_err)
             print(f"     Wholebody MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
         
-        # 4. ⭐ 可视化Left Hand Local关节
+        # 5. ⭐ 可视化Left Hand Local关节
         if 'gt_joints_left_hand' in sample and 'pred_joints_left_hand' in sample:
             gt_left_hand = sample['gt_joints_left_hand']
             pred_left_hand = sample['pred_joints_left_hand']
             
-            output_html = html_dir / f'sample_{sample_idx:04d}_left_hand.html'
+            output_html = html_dir / f'sample_{sample_idx}_left_hand.html'
             mean_err, max_err = visualize_comparison(
                 gt_left_hand, pred_left_hand, 'left_hand_local',
                 f'Sample {sample_idx} - Left Hand Local (15 joints, wrist-centered)',
                 str(output_html)
             )
             left_hand_errors.append(mean_err)
+            sample_info['left_hand_mpjpe'] = mean_err
+            sample_info['left_hand_html'] = str(output_html)
             print(f"     Left Hand Local MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
         
-        # 5. ⭐ 可视化Right Hand Local关节
+        # 6. ⭐ 可视化Right Hand Local关节
         if 'gt_joints_right_hand' in sample and 'pred_joints_right_hand' in sample:
             gt_right_hand = sample['gt_joints_right_hand']
             pred_right_hand = sample['pred_joints_right_hand']
             
-            output_html = html_dir / f'sample_{sample_idx:04d}_right_hand.html'
+            output_html = html_dir / f'sample_{sample_idx}_right_hand.html'
             mean_err, max_err = visualize_comparison(
                 gt_right_hand, pred_right_hand, 'right_hand_local',
                 f'Sample {sample_idx} - Right Hand Local (15 joints, wrist-centered)',
                 str(output_html)
             )
             right_hand_errors.append(mean_err)
+            sample_info['right_hand_mpjpe'] = mean_err
+            sample_info['right_hand_html'] = str(output_html)
             print(f"     Right Hand Local MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
         
-        # 6. 保存SMPLX参数
+        # ⭐⭐⭐ 7. 新增：拼接并可视化完整的Wholebody (55 joints) ⭐⭐⭐
+        if ('gt_joints_body' in sample and 'pred_joints_body' in sample and
+            'gt_joints_left_hand' in sample and 'pred_joints_left_hand' in sample and
+            'gt_joints_right_hand' in sample and 'pred_joints_right_hand' in sample):
+            
+            # 拼接GT wholebody
+            gt_wholebody_stitched = stitch_wholebody_joints(
+                sample['gt_joints_body'],
+                sample['gt_joints_left_hand'],
+                sample['gt_joints_right_hand']
+            )
+            
+            # 拼接Pred wholebody
+            pred_wholebody_stitched = stitch_wholebody_joints(
+                sample['pred_joints_body'],
+                sample['pred_joints_left_hand'],
+                sample['pred_joints_right_hand']
+            )
+            
+            output_html = html_dir / f'sample_{sample_idx}_wholebody_stitched.html'
+            mean_err, max_err = visualize_comparison(
+                gt_wholebody_stitched, pred_wholebody_stitched, 'wholebody',
+                f'Sample {sample_idx} - Wholebody Stitched (55 joints: Body+Hands)',
+                str(output_html)
+            )
+            wholebody_errors.append(mean_err)
+            sample_info['wholebody_mpjpe'] = mean_err
+            sample_info['wholebody_html'] = str(output_html)
+            print(f"     Wholebody Stitched MPJPE: {mean_err:.4f} mm (max: {max_err:.4f} mm)")
+        
+        # 8. 保存SMPLX参数
         if 'pred_smplx_params' in sample:
-            output_npz = smplx_dir / f'sample_{sample_idx:04d}_pred_smplx.npz'
+            output_npz = smplx_dir / f'sample_{sample_idx}_pred_smplx.npz'
             save_smplx_params(sample['pred_smplx_params'], str(output_npz))
         
         if 'gt_smplx_params' in sample:
-            output_npz = smplx_dir / f'sample_{sample_idx:04d}_gt_smplx.npz'
+            output_npz = smplx_dir / f'sample_{sample_idx}_gt_smplx.npz'
             save_smplx_params(sample['gt_smplx_params'], str(output_npz))
+        
+        # 收集样本信息用于index.html
+        samples_info.append(sample_info)
     
     # 打印统计信息
     print("\n" + "=" * 80)
@@ -463,22 +713,29 @@ def main():
         print(f"  Min:  {np.min(mo2cap2_errors):.4f} mm")
         print(f"  Max:  {np.max(mo2cap2_errors):.4f} mm")
     
+    if body_errors:
+        print(f"\n⭐ Body (25 joints) MPJPE:")
+        print(f"  Mean: {np.mean(body_errors):.4f} mm")
+        print(f"  Std:  {np.std(body_errors):.4f} mm")
+        print(f"  Min:  {np.min(body_errors):.4f} mm")
+        print(f"  Max:  {np.max(body_errors):.4f} mm")
+    
     if wholebody_errors:
-        print(f"\nWholebody MPJPE:")
+        print(f"\nWholebody (55 joints) MPJPE:")
         print(f"  Mean: {np.mean(wholebody_errors):.4f} mm")
         print(f"  Std:  {np.std(wholebody_errors):.4f} mm")
         print(f"  Min:  {np.min(wholebody_errors):.4f} mm")
         print(f"  Max:  {np.max(wholebody_errors):.4f} mm")
     
     if left_hand_errors:
-        print(f"\n⭐ Left Hand Local MPJPE:")
+        print(f"\n⭐ Left Hand Local (15 joints) MPJPE:")
         print(f"  Mean: {np.mean(left_hand_errors):.4f} mm")
         print(f"  Std:  {np.std(left_hand_errors):.4f} mm")
         print(f"  Min:  {np.min(left_hand_errors):.4f} mm")
         print(f"  Max:  {np.max(left_hand_errors):.4f} mm")
     
     if right_hand_errors:
-        print(f"\n⭐ Right Hand Local MPJPE:")
+        print(f"\n⭐ Right Hand Local (15 joints) MPJPE:")
         print(f"  Mean: {np.mean(right_hand_errors):.4f} mm")
         print(f"  Std:  {np.std(right_hand_errors):.4f} mm")
         print(f"  Min:  {np.min(right_hand_errors):.4f} mm")
@@ -489,6 +746,11 @@ def main():
     print(f"   📁 Images:       {images_dir}")
     print(f"   📁 3D HTML:      {html_dir}")
     print(f"   📁 SMPLX params: {smplx_dir}")
+    print("=" * 80)
+    
+    # 生成index.html汇总页面
+    generate_index_html(samples_info, str(output_dir))
+    print(f"\n🌐 Open in browser: {output_dir / 'index.html'}")
     print("=" * 80)
 
 

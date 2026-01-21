@@ -63,6 +63,8 @@ vis_vertex_density_check_offset_v2/
 vis_pkl_check_final/
 vis_occlusion_check_v2/
 sample_images_collection/
+method_comparison_vis/
+verify_unified_output/
 
 # debug files
 dual_pkl_validation_samples/

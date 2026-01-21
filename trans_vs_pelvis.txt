@@ -1,0 +1,95 @@
+
+==================================================
+Sequence: 002385 | Image Frame: 45
+Config: InitPos(World X,Y)=[3.1158, 0.1142, 0.0000] | Yaw=213.32450475266228
+--- [SMPL Local Space Check] ---
+With Transl=(0,0,0):
+  Pelvis Joint Pos: [0.0008, -0.3893, 0.0355]
+  Implicit Offset (Pelvis - Transl): [0.0008, -0.3893, 0.0355]
+  (This confirms Pelvis is NOT at 0,0,0 even if transl is 0)
+--- [Preprocessing Logic] ---
+Raw NPZ Trans: [0.0164, 1.2447, -0.0549]
+Calculated 'Trans' in World (Blue Cross): [3.0720, 0.1510, 1.2447]
+Corrected 'Trans' input to SMPLX: [3.0720, 1.2447, 0.1510]
+--- [Final Output Check] ---
+Pelvis Joint (Output of SMPLX, SMPL Coords): [3.0727, 0.8553, 0.1865]
+Pelvis Joint in World (Red Dot): [3.0727, 0.1865, 0.8553]
+--- [COMPARISON] ---
+Offset (Pelvis World - Trans World): [0.0008, 0.0355, -0.3893]
+Vertical Offset (Z): -0.3893 m
+
+==================================================
+Sequence: 000688 | Image Frame: 155
+Config: InitPos(World X,Y)=[3.8083, -0.2775, 0.0000] | Yaw=253.08387992729863
+--- [SMPL Local Space Check] ---
+With Transl=(0,0,0):
+  Pelvis Joint Pos: [0.0008, -0.3115, 0.0137]
+  Implicit Offset (Pelvis - Transl): [0.0008, -0.3115, 0.0137]
+  (This confirms Pelvis is NOT at 0,0,0 even if transl is 0)
+--- [Preprocessing Logic] ---
+Raw NPZ Trans: [-0.0643, 1.1518, -1.0691]
+Calculated 'Trans' in World (Blue Cross): [2.8041, 0.0951, 1.1518]
+Corrected 'Trans' input to SMPLX: [2.8041, 1.1518, 0.0951]
+--- [Final Output Check] ---
+Pelvis Joint (Output of SMPLX, SMPL Coords): [2.8050, 0.8403, 0.1088]
+Pelvis Joint in World (Red Dot): [2.8050, 0.1088, 0.8403]
+--- [COMPARISON] ---
+Offset (Pelvis World - Trans World): [0.0008, 0.0137, -0.3115]
+Vertical Offset (Z): -0.3115 m
+
+==================================================
+Sequence: 000220 | Image Frame: 230
+Config: InitPos(World X,Y)=[3.3753, 0.6851, 0.0000] | Yaw=124.86575488385014
+--- [SMPL Local Space Check] ---
+With Transl=(0,0,0):
+  Pelvis Joint Pos: [0.0006, -0.3620, 0.0178]
+  Implicit Offset (Pelvis - Transl): [0.0006, -0.3620, 0.0178]
+  (This confirms Pelvis is NOT at 0,0,0 even if transl is 0)
+--- [Preprocessing Logic] ---
+Raw NPZ Trans: [0.2081, 1.1783, -0.0484]
+Calculated 'Trans' in World (Blue Cross): [3.2960, 0.8835, 1.1783]
+Corrected 'Trans' input to SMPLX: [3.2960, 1.1783, 0.8835]
+--- [Final Output Check] ---
+Pelvis Joint (Output of SMPLX, SMPL Coords): [3.2967, 0.8163, 0.9013]
+Pelvis Joint in World (Red Dot): [3.2967, 0.9013, 0.8163]
+--- [COMPARISON] ---
+Offset (Pelvis World - Trans World): [0.0006, 0.0178, -0.3620]
+Vertical Offset (Z): -0.3620 m
+
+==================================================
+Sequence: 002137 | Image Frame: 100
+Config: InitPos(World X,Y)=[3.6461, 0.0345, 0.0000] | Yaw=172.67206311828906
+--- [SMPL Local Space Check] ---
+With Transl=(0,0,0):
+  Pelvis Joint Pos: [0.0030, -0.4107, 0.0401]
+  Implicit Offset (Pelvis - Transl): [0.0030, -0.4107, 0.0401]
+  (This confirms Pelvis is NOT at 0,0,0 even if transl is 0)
+--- [Preprocessing Logic] ---
+Raw NPZ Trans: [0.0225, 1.3486, 0.0700]
+Calculated 'Trans' in World (Blue Cross): [3.6149, -0.0320, 1.3486]
+Corrected 'Trans' input to SMPLX: [3.6149, 1.3486, -0.0320]
+--- [Final Output Check] ---
+Pelvis Joint (Output of SMPLX, SMPL Coords): [3.6178, 0.9379, 0.0081]
+Pelvis Joint in World (Red Dot): [3.6178, 0.0081, 0.9379]
+--- [COMPARISON] ---
+Offset (Pelvis World - Trans World): [0.0030, 0.0401, -0.4107]
+Vertical Offset (Z): -0.4107 m
+
+==================================================
+Sequence: 000090 | Image Frame: 35
+Config: InitPos(World X,Y)=[3.3185, 0.3682, 0.0000] | Yaw=214.25150417420872
+--- [SMPL Local Space Check] ---
+With Transl=(0,0,0):
+  Pelvis Joint Pos: [0.0010, -0.3711, 0.0318]
+  Implicit Offset (Pelvis - Transl): [0.0010, -0.3711, 0.0318]
+  (This confirms Pelvis is NOT at 0,0,0 even if transl is 0)
+--- [Preprocessing Logic] ---
+Raw NPZ Trans: [-0.0343, 1.1761, -0.0230]
+Calculated 'Trans' in World (Blue Cross): [3.3339, 0.4065, 1.1761]
+Corrected 'Trans' input to SMPLX: [3.3339, 1.1761, 0.4065]
+--- [Final Output Check] ---
+Pelvis Joint (Output of SMPLX, SMPL Coords): [3.3349, 0.8051, 0.4383]
+Pelvis Joint in World (Red Dot): [3.3349, 0.4383, 0.8051]
+--- [COMPARISON] ---
+Offset (Pelvis World - Trans World): [0.0010, 0.0318, -0.3711]
+Vertical Offset (Z): -0.3711 m

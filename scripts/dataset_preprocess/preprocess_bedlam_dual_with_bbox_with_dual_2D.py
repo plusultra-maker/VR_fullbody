@@ -261,25 +261,33 @@ def project_pinhole_ego(joints_cam, hfov_deg=90, img_w=1024, img_h=1024):
     return joints_2d
 
 def compute_hand_visibility(
-    vertices,           # (10475, 3)
-    joints_3d,          # (127, 3)
+    vertices,           # (10475, 3) - ⭐ 3rd view用世界坐标系
+    joints_3d,          # (127, 3) - ⭐ 3rd view用世界坐标系
     # 3rd View Params
-    init_position,      # (3,)
-    init_yaw,           # float
+    init_position,      # (3,) - ⭐ 设为None，不再需要
+    init_yaw,           # float - ⭐ 设为None，不再需要
     camera_hfov,        # float
-    R_yaw_inv,          # scipy.spatial.transform.Rotation (inverse of yaw rotation)
-    transl,             # (3,) translation to subtract before un-rotating
+    R_yaw_inv,          # ⭐ 设为None，不再需要
+    transl,             # ⭐ 设为None，不再需要
     # Ego View Params
     R_w2c_ego,          # (3, 3)
     T_w2c_ego,          # (3,)
     ego_img_w, ego_img_h,
+    # ⭐⭐ 新增：Ego view单独的数据（SMPLX坐标系）
+    vertices_ego=None,  # (10475, 3) - Ego view用SMPLX坐标系
+    joints_3d_ego=None, # (127, 3) - Ego view用SMPLX坐标系
     # Config
-    sample_ratio=0.9,
-    dist_thresh_2d=7.0, # pixels
-    depth_thresh=0.15 # meters
+    sample_ratio=0.1,   # ⭐ 修改为0.1（采样10%）
+    dist_thresh_2d=10.0, # pixels
+    depth_thresh=0.08 # meters (8cm)
 ):
     """
     Compute visibility ratio for hands in both views.
+    
+    ⭐⭐ 重要修改：
+    - 3rd view: 使用vertices和joints_3d（世界坐标系）
+    - Ego view: 使用vertices_ego和joints_3d_ego（SMPLX坐标系，如果提供的话）
+    
     Occlusion Logic:
     - Sample 10% of vertices.
     - For each hand joint (Wrist + 15 fingers):
@@ -287,7 +295,13 @@ def compute_hand_visibility(
         - If yes, joint is occluded.
     - Visibility = (Visible Joints) / (Total Valid Joints)
     """
-    # 1. Sample vertices
+    # ⭐ Ego view默认使用传入的vertices/joints_3d，除非单独提供了ego数据
+    if vertices_ego is None:
+        vertices_ego = vertices
+    if joints_3d_ego is None:
+        joints_3d_ego = joints_3d
+    
+    # 1. Sample vertices (for 3rd view)
     num_verts = vertices.shape[0]
     num_samples = int(num_verts * sample_ratio)
     # Use fixed seed for reproducibility per frame (optional, but good for debug)
@@ -307,28 +321,14 @@ def compute_hand_visibility(
     vis_3rd = {'left': 0.0, 'right': 0.0}
     mask_3rd = {} # Store per-joint visibility (True=Visible)
     
-    if init_position is not None and R_yaw_inv is not None:
+    # ⭐⭐ 修改：现在vertices和joints_3d已经在世界坐标系，直接使用
+    if camera_hfov is not None:
         try:
-            # Un-rotate vertices and joints for 3rd view projection pipeline
-            # Vertices
-            verts_local = sampled_verts - transl
-            verts_unrotated = R_yaw_inv.apply(verts_local) + transl
-            
-            # Joints
-            joints_local = joints_3d - transl
-            joints_unrotated = R_yaw_inv.apply(joints_local) + transl
-            
-            # Project to Camera Coords (we need depth Z)
-            # Reuse helper functions but break them down to get Z
-            
-            # World Coords
-            verts_world = compute_3rd_view_world_coords(verts_unrotated, init_position, init_yaw)
-            joints_world = compute_3rd_view_world_coords(joints_unrotated, init_position, init_yaw)
-            
+            # ⭐ 直接使用世界坐标系的vertices和joints，不需要额外变换
             # Camera Coords
             camera_pos_3rd = np.array([0.0, 0.0, 1.00])
-            verts_cam = world_to_camera_coords_3rd(verts_world, camera_pos_3rd)
-            joints_cam = world_to_camera_coords_3rd(joints_world, camera_pos_3rd)
+            verts_cam = world_to_camera_coords_3rd(sampled_verts, camera_pos_3rd)
+            joints_cam = world_to_camera_coords_3rd(joints_3d, camera_pos_3rd)
             
             # 2D Projection
             verts_2d = project_camera_to_image_3rd(verts_cam, camera_hfov, 1280, 720)
@@ -378,9 +378,11 @@ def compute_hand_visibility(
                 if total_count > 0:
                     vis_3rd[hand_name] = visible_count / total_count
                 else:
-                    vis_3rd[hand_name] = 0.0 # If no joints in view, assume 0 visibility? Or 1? 0 seems safer.
+                    vis_3rd[hand_name] = 0.0 # If no joints in view, assume 0 visibility
         except Exception as e:
             print(f"Error in 3rd view visibility: {e}")
+            import traceback
+            traceback.print_exc()
 
     # =========================================================
     # Ego View Visibility
@@ -390,11 +392,18 @@ def compute_hand_visibility(
     
     if R_w2c_ego is not None:
         try:
-            # Transform to Camera Frame
+            # ⭐⭐ 使用单独的ego数据（SMPLX坐标系）
+            # Sample vertices for ego view
+            num_verts_ego = vertices_ego.shape[0]
+            num_samples_ego = int(num_verts_ego * sample_ratio)
+            sample_indices_ego = np.random.choice(num_verts_ego, num_samples_ego, replace=False)
+            sampled_verts_ego = vertices_ego[sample_indices_ego]
+            
+            # Transform to Camera Frame (使用SMPLX坐标系下的数据)
             # Vertices
-            verts_cam_ego = np.dot(sampled_verts, R_w2c_ego.T) + T_w2c_ego
+            verts_cam_ego = np.dot(sampled_verts_ego, R_w2c_ego.T) + T_w2c_ego
             # Joints
-            joints_cam_ego = np.dot(joints_3d, R_w2c_ego.T) + T_w2c_ego
+            joints_cam_ego = np.dot(joints_3d_ego, R_w2c_ego.T) + T_w2c_ego
             
             # Project to 2D (Fisheye)
             verts_2d_ego = project_fisheye_ego(verts_cam_ego, img_w=ego_img_w, img_h=ego_img_h)
@@ -2189,6 +2198,11 @@ def process_dual_view_data_with_bbox(
             init_yaw = yaw_map[seq_key]
             camera_hfov = 65.470451
             
+        # ========================================================================
+        # ⭐⭐ 修正逻辑：为了存储，我们仍然需要计算修正后的global_orient和transl
+        # 但是3D joints的计算将使用原始参数FK，然后对所有joints应用世界变换
+        # ========================================================================
+        
         if init_yaw is not None:
             yaw_degrees = init_yaw
             yaw_offset_rad = convert_yaw_to_global_orient_y(yaw_degrees)
@@ -2217,7 +2231,7 @@ def process_dual_view_data_with_bbox(
             print(f"   ⚠️  Error: Missing Yaw info for sequence seq_{seq_num}, cannot correct global_orient!")
             exit(1)
         
-        # ⭐ 修正 transl (使其与 global_orient 对齐)
+        # ⭐ 修正 transl (使其与 global_orient 对齐，用于存储)
         transl_orig = seq_data['trans'][gt_frame_id].astype(np.float32)
         if init_position is not None and init_yaw is not None:
              # Calculate corrected translation
@@ -2232,11 +2246,14 @@ def process_dual_view_data_with_bbox(
         else:
              transl_corrected = transl_orig
 
+        # ========================================================================
+        # ⭐⭐ 存储用的smplx_params（使用修正后的global_orient和transl）
+        # ========================================================================
         smplx_params = {
             'body_pose': poses_frame[3:66],          # (63,) 身体姿势
             'betas': seq_data['betas'].astype(np.float32),
-            'global_orient': global_orient_corrected,  # ⭐ 使用修正后的global_orient
-            'transl': transl_corrected,                # ⭐ 使用修正后的transl
+            'global_orient': global_orient_corrected,  # ⭐ 使用修正后的global_orient（用于存储）
+            'transl': transl_corrected,                # ⭐ 使用修正后的transl（用于存储）
             'jaw_pose': poses_frame[66:69],          # (3,) 下巴姿势
             'left_eye_pose': poses_frame[69:72],     # (3,) 左眼姿势
             'right_eye_pose': poses_frame[72:75],    # (3,) 右眼姿势
@@ -2249,21 +2266,82 @@ def process_dual_view_data_with_bbox(
         global_orient_6d = axis_angle_to_6d(global_orient_corrected)  # (3,) -> (6,)
         body_pose_6d = convert_body_pose_to_6d(poses_frame[3:66])     # (63,) -> (126,)
         
-        # SMPLX前向传播获取3D关节
+        # ========================================================================
+        # ⭐⭐ Method B - 正确的3D joints计算逻辑 ⭐⭐
+        # 1. 用原始参数FK得到joints和vertices（SMPLX坐标系）
+        # 2. 对所有joints和vertices应用完整的世界变换
+        # ========================================================================
+        
+        # SMPLX前向传播获取3D关节（使用原始参数，不包含Yaw和InitPos）
         try:
             smplx_model = smplx_models[gender]
-            joints_3d, vertices = smplx_forward(smplx_model, smplx_params, device)
             
-            # 提取关节
-            mo2cap2_joints = extract_mo2cap2_joints(joints_3d)
+            # ⭐ 使用原始的global_orient和transl进行FK
+            smplx_params_for_fk = {
+                'body_pose': poses_frame[3:66],
+                'betas': seq_data['betas'].astype(np.float32),
+                'global_orient': global_orient_npz,  # ⭐ 使用原始值（不含Yaw修正）
+                'transl': transl_orig,               # ⭐ 使用原始值（不含Yaw和InitPos）
+                'jaw_pose': poses_frame[66:69],
+                'left_eye_pose': poses_frame[69:72],
+                'right_eye_pose': poses_frame[72:75],
+                'left_hand_pose': poses_frame[75:120],
+                'right_hand_pose': poses_frame[120:165],
+            }
             
-            # ⭐ 新方案：拆分为 body + left hand local + right hand local
-            smplx_body_joints = extract_body_joints(joints_3d)                      # (25, 3) 身体，以pelvis为原点
-            left_hand_local_joints = extract_left_hand_local_joints(joints_3d)     # (15, 3) 左手，以left_wrist为原点
-            right_hand_local_joints = extract_right_hand_local_joints(joints_3d)   # (15, 3) 右手，以right_wrist为原点
+            joints_3d_smplx, vertices_smplx = smplx_forward(smplx_model, smplx_params_for_fk, device)
             
-            # 保留旧的wholebody（用于兼容性或对比）
-            wholebody_joints = extract_wholebody_joints(joints_3d)                 # (55, 3) 全身，以pelvis为原点（已弃用）
+            # ⭐⭐ 对所有joints应用完整的世界变换（Method B）
+            # Step 1: SMPLX -> Unreal
+            joints_3d_unreal = smplx_to_unreal_coords(joints_3d_smplx)  # (127, 3)
+            
+            # Step 2: Apply Yaw rotation (Left-hand Z-axis)
+            if init_yaw is not None:
+                joints_3d_rotated = apply_yaw_rotation_lefthand(joints_3d_unreal, init_yaw)  # (127, 3)
+            else:
+                joints_3d_rotated = joints_3d_unreal
+            
+            # Step 3: Add Init Position
+            if init_position is not None:
+                joints_3d_world = joints_3d_rotated + init_position  # (127, 3)
+            else:
+                joints_3d_world = joints_3d_rotated
+            
+            # ⭐⭐ 对所有vertices应用相同的世界变换（用于hand visibility计算）
+            vertices_unreal = smplx_to_unreal_coords(vertices_smplx)  # (10475, 3)
+            if init_yaw is not None:
+                vertices_rotated = apply_yaw_rotation_lefthand(vertices_unreal, init_yaw)
+            else:
+                vertices_rotated = vertices_unreal
+            if init_position is not None:
+                vertices_world = vertices_rotated + init_position  # (10475, 3)
+            else:
+                vertices_world = vertices_rotated
+            
+            # 现在joints_3d_world和vertices_world都在同一个世界坐标系中
+            # 可以直接用于2D投影和visibility计算
+            
+            # 提取关节（基于世界坐标的joints）
+            # 注意：我们需要转换回以Pelvis为原点的local坐标用于存储
+            pelvis_world = joints_3d_world[0]  # Pelvis在世界坐标系中的位置
+            
+            # Mo2Cap2子集（以Pelvis为原点）
+            mo2cap2_indices = [0, 1, 2, 4, 5, 7, 8, 10, 11, 15, 16, 17, 18, 19, 20, 21]
+            mo2cap2_joints = joints_3d_world[mo2cap2_indices] - pelvis_world  # (16, 3) local
+            
+            # Body joints (0-24, 以Pelvis为原点)
+            smplx_body_joints = joints_3d_world[:25] - pelvis_world  # (25, 3)
+            
+            # Left hand (25-39, 以left_wrist为原点)
+            left_wrist_world = joints_3d_world[20]  # Left wrist index 20
+            left_hand_local_joints = joints_3d_world[25:40] - left_wrist_world  # (15, 3)
+            
+            # Right hand (40-54, 以right_wrist为原点)
+            right_wrist_world = joints_3d_world[21]  # Right wrist index 21
+            right_hand_local_joints = joints_3d_world[40:55] - right_wrist_world  # (15, 3)
+            
+            # Wholebody (55个关节，以Pelvis为原点，已弃用但保留兼容性)
+            wholebody_joints = joints_3d_world[:55] - pelvis_world  # (55, 3)
             
         except Exception as e:
             print(f"\n❌ Error in SMPLX forward for {pair['3rd_path']}: {e}")
@@ -2275,19 +2353,14 @@ def process_dual_view_data_with_bbox(
         
         if init_position is not None:
             try:
-                # 使用SMPLX FK输出的前55个关节（包含transl，全局坐标系）
-                # ⭐ 此时 joints_3d 已经包含了 Yaw 和 InitPos 的修正 (通过 smplx_params)
-                joints_3d_global = joints_3d[:55]  # (55, 3)
+                # 使用已经变换到世界坐标系的前55个关节
+                joints_world_for_projection = joints_3d_world[:55]  # (55, 3)
                 
-                # 1. SMPLX -> Unreal (World Coords)
-                # 不需要再应用 Yaw 和 InitPos，因为它们已经包含在 joints_3d_global 中了
-                joints_world = smplx_to_unreal_coords(joints_3d_global)
-                
-                # 2. World -> Camera
+                # 1. World -> Camera (joints已经在世界坐标系中，直接转换)
                 camera_pos_3rd = np.array([0.0, 0.0, 1.00])
-                joints_camera = world_to_camera_coords_3rd(joints_world, camera_pos_3rd)
+                joints_camera = world_to_camera_coords_3rd(joints_world_for_projection, camera_pos_3rd)
                 
-                # 3. Camera -> Image
+                # 2. Camera -> Image (Pinhole projection)
                 joints_2d_3rd = project_camera_to_image_3rd(
                     joints_camera, 
                     camera_hfov, 
@@ -2305,37 +2378,36 @@ def process_dual_view_data_with_bbox(
         joints_2d_ego = None
         if True: # Always compute if SMPLX is available
             try:
-                # 1. Get Head Rotation and Position
-                # Note: We need body_pose and global_orient from smplx_params
-                # smplx_params['body_pose'] is (1, 63) or (63,)
-                # smplx_params['global_orient'] is (1, 3) or (3,)
+                # ⭐⭐⭐ 关键修正：Ego view与world transform完全无关 ⭐⭐⭐
+                # Ego camera绑定在head上，是相对于body的local计算
+                # 因此直接使用SMPLX FK输出（joints_3d_smplx, vertices_smplx），不做任何world transform
                 
-                bp = smplx_params['body_pose'].reshape(-1)
-                go_val = smplx_params['global_orient'].reshape(-1)
+                # 1. Get Head Rotation in SMPLX Frame 
+                # 使用与FK相同的参数
+                bp = smplx_params_for_fk['body_pose'].reshape(-1)
+                go_val = smplx_params_for_fk['global_orient'].reshape(-1)
                 
-                R_head = get_head_rotation_matrix(bp, global_orient=go_val) # (3, 3)
+                R_head_smplx = get_head_rotation_matrix(bp, global_orient=go_val) # (3, 3) in SMPLX frame
                 
-                # Head Position (Joint 15)
-                head_pos = joints_3d[15] # (3,)
+                # 2. Head Position in SMPLX Frame (从FK输出中提取)
+                head_pos_smplx = joints_3d_smplx[15]  # (3,) in SMPLX frame
                 
-                # 2. Compute Camera Extrinsics (World to Camera)
-                R_w2c, T_w2c = compute_ego_camera_extrinsics(head_pos.reshape(1, 3), R_head.reshape(1, 3, 3))
-                R_w2c = R_w2c[0] # (3, 3)
-                T_w2c = T_w2c[0] # (3,)
+                # 3. Compute Camera Extrinsics in SMPLX Frame (不做任何坐标系变换！)
+                # compute_ego_camera_extrinsics期望的head_rot定义了head的local frame
+                # 直接使用SMPLX坐标系下的head pos和rotation
+                R_w2c_ego, T_w2c_ego = compute_ego_camera_extrinsics(
+                    head_pos_smplx.reshape(1, 3), 
+                    R_head_smplx.reshape(1, 3, 3)
+                )
+                R_w2c_ego = R_w2c_ego[0] # (3, 3)
+                T_w2c_ego = T_w2c_ego[0] # (3,)
                 
-                # 3. Transform Joints to Camera Frame
-                # joints_3d is (127, 3)
-                # We only need the first 55 joints for consistency
-                joints_3d_subset = joints_3d[:55]
-                joints_cam = np.dot(joints_3d_subset, R_w2c.T) + T_w2c # (55, 3)
+                # 4. Transform Joints to Camera Frame
+                # 使用SMPLX坐标系下的joints（不是world坐标系）
+                joints_3d_subset_smplx = joints_3d_smplx[:55]  # (55, 3) in SMPLX frame
+                joints_cam_ego = np.dot(joints_3d_subset_smplx, R_w2c_ego.T) + T_w2c_ego # (55, 3)
                 
-                # 4. Project to 2D (Fisheye)
-                # Ego images are 1024x1024 (usually) or 720x720?
-                # The user mentioned "256x256" for bbox, but the full image size depends on the dataset.
-                # In debug_ego_orientation.py, we used img_w from the image file.
-                # We should check the ego image size.
-                
-                # Let's try to get ego image size if not available
+                # 5. Project to 2D (Fisheye)
                 if 'ego_img_w' not in locals():
                     ego_img_rel_path = pair.get('pov_rel_path', pair['pov_path'])
                     ego_img_path = os.path.join(pov_img_dir, ego_img_rel_path)
@@ -2344,10 +2416,9 @@ def process_dual_view_data_with_bbox(
                         with Image.open(ego_img_path) as img_pil:
                             ego_img_w, ego_img_h = img_pil.size
                     except:
-                        # Fallback to standard size if reading fails
                         ego_img_w, ego_img_h = 1024, 1024
                 
-                joints_2d_ego = project_fisheye_ego(joints_cam, img_w=ego_img_w, img_h=ego_img_h) # (55, 2)
+                joints_2d_ego = project_fisheye_ego(joints_cam_ego, img_w=ego_img_w, img_h=ego_img_h) # (55, 2)
                 
             except Exception as e:
                 print(f"\n⚠️  Warning: Failed to compute Ego 2D joints for {pair['pov_path']}: {e}")
@@ -2360,37 +2431,46 @@ def process_dual_view_data_with_bbox(
         hand_vis_ego = {'left': 0.0, 'right': 0.0}
         
         try:
-            # Prepare params for visibility check
-            R_yaw_inv_val = R_yaw.inv() if 'R_yaw' in locals() else None
-            transl_val = smplx_params['transl']
+            # ⭐⭐ 重要修改：
+            # - 3rd view: 使用world坐标系的vertices_world和joints_3d_world
+            # - Ego view: 使用SMPLX坐标系的vertices_smplx和joints_3d_smplx（与ego 2D投影一致）
             
-            # Ego params
-            R_w2c_ego_val = R_w2c if 'R_w2c' in locals() else None
-            T_w2c_ego_val = T_w2c if 'T_w2c' in locals() else None
+            # Ego params - 使用SMPLX坐标系下计算的camera extrinsics
+            R_w2c_ego_val = R_w2c_ego if 'R_w2c_ego' in locals() else None
+            T_w2c_ego_val = T_w2c_ego if 'T_w2c_ego' in locals() else None
             ego_w_val = ego_img_w if 'ego_img_w' in locals() else 1024
             ego_h_val = ego_img_h if 'ego_img_h' in locals() else 1024
             
-            # 3rd view params
-            init_pos_val = init_position if 'init_position' in locals() else None
-            init_yaw_val = init_yaw if 'init_yaw' in locals() else None
+            # 3rd view params  
             cam_hfov_val = camera_hfov if 'camera_hfov' in locals() else None
             
+            # ⭐ 分别计算3rd view和ego view的visibility
+            # 3rd view使用world坐标系（vertices_world, joints_3d_world）
+            # Ego view使用SMPLX坐标系（vertices_smplx, joints_3d_smplx）
+            
+            # 对于compute_hand_visibility，我们传入world坐标系的数据用于3rd view
+            # 但ego view需要单独处理，因为它使用的是SMPLX坐标系
             hand_vis_3rd, hand_vis_ego, _, _ = compute_hand_visibility(
-                vertices=vertices,
-                joints_3d=joints_3d,
-                init_position=init_pos_val,
-                init_yaw=init_yaw_val,
+                vertices=vertices_world,        # ⭐ 3rd view用world坐标系
+                joints_3d=joints_3d_world,      # ⭐ 3rd view用world坐标系
+                init_position=None,             # ⭐ 不再需要，已经应用过了
+                init_yaw=None,                  # ⭐ 不再需要，已经应用过了
                 camera_hfov=cam_hfov_val,
-                R_yaw_inv=R_yaw_inv_val,
-                transl=transl_val,
-                R_w2c_ego=R_w2c_ego_val,
-                T_w2c_ego=T_w2c_ego_val,
+                R_yaw_inv=None,                 # ⭐ 不再需要
+                transl=None,                    # ⭐ 不再需要
+                R_w2c_ego=R_w2c_ego_val,        # ⭐ 使用SMPLX坐标系下的ego camera
+                T_w2c_ego=T_w2c_ego_val,        # ⭐ 使用SMPLX坐标系下的ego camera
                 ego_img_w=ego_w_val,
-                ego_img_h=ego_h_val
+                ego_img_h=ego_h_val,
+                # ⭐⭐ 关键：为ego view单独传入SMPLX坐标系的数据
+                vertices_ego=vertices_smplx,    # ⭐ Ego view用SMPLX坐标系
+                joints_3d_ego=joints_3d_smplx   # ⭐ Ego view用SMPLX坐标系
             )
             
         except Exception as e:
             print(f"Warning: Hand visibility computation failed: {e}")
+            import traceback
+            traceback.print_exc()
 
         # ========== 处理bbox（支持缓存复用和新检测） ==========
         img_rel_path = pair.get('3rd_rel_path', pair['3rd_path'])

@@ -1,32 +1,135 @@
 ## TO DO in the future
 - camera & render
-  - 调整fisheye的角度，其实应该翘起来一点，大概45度比较好
   - fisheye的数学模型确认，和real camera的对齐
   - domain adaptation
     - 2D loss
     - 3D loss
-- data
-  - real world 可以用rerender fix 得到数据
-  - 甚至可以拿real world的3rd image和ego image来做一些mixture fine-tune
 - model
-  - 首先整理一下val的计算，现在有些重复的，也有些不知道到底跟weight有没有关系
-  - 
+
+
+## 1.21
+- debug ego view的投影问题
+  - 现象
+    - 比较明显的是，我们计算的2D joints position(尤其是手部的因为手部细致，所以看起来比较明显)，结果都是计算的joints位置相对图像上的手部关节是向fisheye图片的中心偏移的
+      - 且不知道是由于近处的手会比较大的原因还是本身的机制，总之在离ego cam比较近的这个手部的关节和图像的偏差是相对小的，反而是离cam远的看起来偏差更明显（比如手臂伸直的时候，但这个观察从pixel level来说不一定可靠，因为离cam近的手部在图像上占的pixel更多，即使有偏差也不明显）
+  - 可以确定的
+    - joint的FK的计算的3D结果一定是准确的，因为在3rd的projection上现在得到的结果和图像是非常对齐的
+  - 三种可能
+    - fisheye的投影计算和image的转换过程对应不上
+    - 我们在preprocess中计算ego cam的位置有问题
+      - 一个是我们的计算的问题
+        - 看起来没有问题，而且我目测和unreal看起来逻辑上也是对的，fbx的skeleton位置就是smplx fk的head的位置
+      - 本身fbx和abc有一定误差，导致unreal中的ego cam位置不是我们预期的那个位置
+        - 经过检查不是，本身rp的质量很高，很多没有误差的，有也不是这个程度
+- btw 我们的visibility的估计结果也不是非常理想，见比如data/bedlam_dual/vis_test_200_crop_method_b_final/index.html，还是比较偏高，很多bbox截下来已经是相当没有意义的clip了
+- fisheye--还是应该和现实的对齐，把它裁剪为圆形范围，再进行后面的投影，这样才更符合现实。圆形外的应该是超出180°fisheye的
+
+## 1.20 
+- 目前的model的问题 （以work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged_cropped_0115/20260116_215958和work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged_cropped_continue_to_100/20260120_013038）
+  - body的泛化性还可以，但是mpjpe_end还是metric和loss都比较高，在0.07左右，不知道这个对teleop是否够好； 或许可以加上bbox信息
+  - 手部无论是train set的解析还是val的泛化性仍较为局限
+    - 主要体现在train上的输出只有一个相对正确的手部朝向，以及一个大致的抓握程度（也不是特别明显），具体每个手指
+      - 我仍然觉得应该考虑一下手部的joint loss要不要换一个表示，加强其中的手指的姿势的表示
+        - 比如做每个手指自己的local角度表示（其实从简单的rot角度看，我们每根手指只有现实里只有2+1+1的四个自由度（或2-3个就足够正常manip的质量），因此要计算local joint loss最简单的方法就是对每根手指进行local的loss计算，(以index为例）把index1到wrist的连线旋转到竖直轴上并以index1为原点，计算index2和index3的local的joint pos loss)
+            - 有个更简单的做法，就是把整个手旋转到一个标准朝向的姿势以把middle1-wrist连线旋转到竖直轴（比如z），且index1-pinky1连线与x轴垂直，然后计算每个joint的local pos loss，这样就避免了手部整体的朝向影响
+          - 甚至于我们可以尝试一下类似hamer的去直接输出手指的pca表示而不是输出joint，这样更符合手部的逻辑
+            - 可以再看看相关的paper是如何讨论这一点的
+        - 另外我们可以选取一个vertex的点作为手指尖的joint来加强监督（很重要！）
+      - 现在从metrics上看hand iknet要比hand的joint mpjpe的泛化性更差，也跟这个有关，因为当手指的joint预测的没有细节的时候，iknet看不到这些细节自然就无法正确预测
+- 这两天要做的
+  - [ ] debug ego view的投影计算问题
+  - [ ] 完善model
+    - [ ] 简单的可以很快实现的
+      - [ ] 验证fisheyevit的pre projection是不是work的
+      - [ ] 要在iknet中加上对性别的已知，并在数据中加上gender的信息
+      - [ ] IKNet 后要FK 得到最后的joints mpjpe loss (注意这里也是需要知道性别的)
+      - [ ] 在body neck加上一个bbox位置的embedding token，在hand neck加上各自view的bbox位置embedding token
+      - [ ] 看看有没有比vit更新的backbone
+    - [ ] 有关手部的相对复杂的改动
+      - [ ] fisheye的hand bbox能不能把它类似的规整后再给vit
+      - [ ] 手部添加一个手指尖的vertex作为joint（称之为index4 例如）
+      - [ ] 手部的数据调整为pca表示
+      - [ ] 添加手部更为local化的joint loss表示
+      - [ ] 两次计算joints loss的时候加上3rd projection 的 2D loss
+      - [ ] 手部也加上2D loss 
+  - [ ] real world data collection and annotation
+    - [ ] annotation
+      - [ ] 详见docs/real_world_annotation_idea.md
+
+## 1.16
+- render
+  - [ ] 我们先测试一下衣服和hdri环境能不能正常用
+  - [ ] domain randomization
+    - 3rd cam高度和角度（小范围），ego vam的trans和角度（小范围）
+      - 这些在渲染里都是可以知道的，并可以在数据预处理阶段作为信息来帮助计算，但不可能作为model的input
+    - 
+    - 
+- model
+  - [ ] debug ego view的投影计算问题
+  - [ ] 完善model
+    - [ ] 要在iknet中加上对性别的已知
+    - [ ] IKNet 后要FK 得到最后的joints mpjpe loss (注意这里也是需要知道性别的)
+    - [ ] 两次计算joints loss的时候加上3rd projection 的 2D loss
+      - TODO: 计算3rd view的2D joint gt
+    - 
+
+## 1.13
+- model
+  - 进展
+    - [x] iknet之前的问题fix了，记得下次要引用iknet来训练，而不要resume整个model，最多就是load之前的前半段的model (还米有把之前的grab的整个数据都整过来来训练，注意就是把它们那个旋转对齐就可以，平移我们这里应该不需要管)
+    - [ ] 在处理2D reprojection的问题
+      - [x] 先focus 3rd的问题
+        - 发现一部分好一部分坏，坏的普遍都是往右侧偏？且是整体平移的那种偏，说明是错在根节点上
+        - 发现一个seq的内部便宜基本是一致的，怀疑应该是与seq的一些初始化计算的内容有关（比如root的初始位置漏计算了）
+        - 发现与character无关，即anim name只有最后的数字后缀不同的情况，也有可能是有的好的，有的坏；说明只于具体的animation的那个npz有关
+        - 现在看来可能仍是那个trans和pelvis本身有offset的问题（trans_vs_pelvis.txt）
+          - 因此我们的旋转逻辑是对trans进行yaw旋转，然后再进smplx，那么这个可能是不对的
+            - 我现在无法确定的就是你对trans，global_orient的值进行yaw旋转和(x,y)平移，再进行FK得到的joints pos；是否等同于你先用原始的trans进行FK得到joints pos，然后再对这些点的3D位置进行平移和yaw旋转，这样两者是否等同
+          - 显然上面的后者是一个更保险的逻辑，就是原版的FK逻辑，先FK出来所有的joints位置，然后我们再对所有的joints的那个绝对位置进行换坐标系什么yaw旋转之类的（然后先不去管那个trans的fixed值，暂时不知道怎么存）
+          - 下面我们就是要验证上面两者是不是是等价的，目前看来不是
+        - 很好我们找到问题了！！！
+          - 原因是smplx的定义里trans的值和pelvis的位置有一个offset，这个offset应该是只与beta有关，而且在smplx的params无论是trans/global ori/body pose的任意变化下这个值都是不变的。也就是说无论你的motion是什么，这个offset都是固定的，不随着你的motion进行旋转的
+          - 而区别就在于，当我们在ue里使用外加yaw旋转的时候，我们本质上是对所有的body上的点进行的yaw旋转，从FK的角度来说这个offset应当是被一起旋转的。而我们之前的逻辑是直接对trans/global ori进行yaw旋转后FK，这样就导致了这个offset没有被正确旋转，从而导致了整体的joints位置可能是偏移的
+  - 见上文
+    - 我们要重新思考一下从这里到可以被protomotion用的正常的npz要如何转换
+  - IKNet pretrain
+    - 丰富一下，可以随机更多的yaw旋转
+
+## 1.12
+- 这里我先写一下能实现这个用dual view real image进行pseudo gt生成的思路
+  - 首先egopw这个数据集是可以用的，有双视角的，可以直接拿来用试试
+  - 一个角度是follow 之前的(https://arxiv.org/pdf/1909.12828)这种基于好的初值，来进一步根据2D reprojection loss来优化的思路
+    - 类似jian wang本质上使用了比较靠谱的部分是3rd view 2D joint，来作为重投影后的2D joint的优化目标。这个显然是我们需要做的
+      - 当然他们使用了一个外部的模型对3rd view的3D joint进行了估计，然后直接作为优化监督，这个我们不要
+    - 下面的问题就是如何利用ego view的图像来辅助
+      - 一个方法是我们也训练/找到一个好的ego view的2D pose estimation模型，然后提取出一些有意义的关键点来作为额外的2D监督（还没想到什么好的方法）--这个似乎比较难
+      - 或者就是用Silhouette-Based来辅助优化（甚至如果其准确率优于2D且不太慢，我们可以两个视角都用silhouette-based的方法来优化）
+        - 这个需要我们先实现silhouette-based的优化方法
+        - 然后我们需要对ego view的图像进行segmentation，得到人体的mask
+          - 这个可以用一些foundation model来做，比如segment anything model (SAM)--https://arxiv.org/pdf/2509.23888 这个是可以做的
+- 重新一下现在的test结果， 在phys上
 
 ## 1.9
 - 首先先解决一下显著的loss_ik_body这个metrics看起来在train和eval的时候显著不统一
 - 然后整理一下model，清理之前不合理的部分
+  - fisheye model每次在import的时候会有报错，解决一下
   - 调整cross-view neck的input，加上bbox位置信息（具体就把bbox用mlp embedding成一个token，然后concat进input）
     - body的那个，要加上3rd bbox的信息
     - hand的两个，各自加上各自双视角的bbox位置信息
-  - 改一下joints output set结构
+      - 考虑一下能不能把hand的crop给展平，使其变得更贴近真实的手部图像
+  - [x] 改一下joints output set结构
     - body的部分不加finger tips，这部分就完全由body的model来预测（因为后期反正要拼起来，所以没必要）。
     - 然后hand的部分就是去预测手的上的15个，以wrist为原点，不需要加elbow了
     - 为了后面的iknet处理方便，可以先把他们拼为一个整体whole-body joints, 且这样是没有冗余的（不像之前有重复的elbow和个别手的joints预测）
-  - 改一下iknet的结构
+  - [x] 改一下iknet的结构
     - 由于前面把hand和body的joints 输出拼在一起为whole-body joints了，因此iknet的input就可以根据下面的需求对这个whole-body joints进行拆分
     - 然后iknet改为分开的3个网络，其中body iknet接受的input joints set是：仍是25个body部分的，外加每只手的index1和pinky1. 共29个。输出就是body的global ori和21个joint的rot（即所有body部分的params）
-    - 左右手的iknet则是各自接受15个joint pos外加一个elbow，输出各自的hand 45维表示（下面的pca的数据准备好后再改为pca 12维表示）
+    - 左右手的iknet则是各自接受15个joint pos外加一个elbow（wrist为原点的local化的表示），输出各自的hand 45维表示（下面的pca的数据准备好后再改为pca 12维表示）
+  - 最后如果2D projection的问题解决了，那么就加上2D loss
+    - 这个2D loss要有两次，一个是在body joint output之后直接进行2D投影然后计算2D loss；第二个是在iknet输出smplx参数后进行FK得到3D joint pos然后投影计算2D loss
 - 清理数据
+  - [x] 先清理所有数据集里的坏file
+  - [x] 把highbmi_5000的数据也改为high-res的
   - 我先去确认投影为什么不准的问题
   - 然后是pipi说的手腕少一个自由度的问题，看看这个数据里如何
   - 最好去洗一下数据，改成neutral的，这样iknet更有道理，因为anyway我们的那个physics character是没区别的

@@ -81,31 +81,34 @@ class IKNet(nn.Module):
     def __init__(self, config):
         super().__init__()
         
+        # Get gender_dim from config, default to 0 for backward compatibility
+        gender_dim = config.get('gender_dim', 0)
+        
         # Body MLP
-        # Input: Shape(10) + BodyJoints(29*3) = 97
+        # Input: Shape(10) + BodyJoints(29*3) + Gender(2) = 99
         # Output: Global(6) + Body(21*6) = 132
         self.body_mlp = MLP(
-            input_dim=10 + config['num_body_joints'] * 3,
+            input_dim=10 + config['num_body_joints'] * 3 + gender_dim,
             output_dim=6 + 21 * 6,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )
         
         # Left Hand MLP
-        # Input: Shape(10) + HandJoints(16*3) = 58
+        # Input: Shape(10) + HandJoints(16*3) + Gender(2) = 60
         # Output: Hand(15*3) = 45 (Axis-Angle)
         self.left_hand_mlp = MLP(
-            input_dim=10 + config['num_hand_joints'] * 3,
+            input_dim=10 + config['num_hand_joints'] * 3 + gender_dim,
             output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
         )
         
         # Right Hand MLP
-        # Input: Shape(10) + HandJoints(16*3) = 58
+        # Input: Shape(10) + HandJoints(16*3) + Gender(2) = 60
         # Output: Hand(15*3) = 45 (Axis-Angle)
         self.right_hand_mlp = MLP(
-            input_dim=10 + config['num_hand_joints'] * 3,
+            input_dim=10 + config['num_hand_joints'] * 3 + gender_dim,
             output_dim=15 * 3,
             hidden_dim=config['hidden_dim'],
             num_layers=config['num_layers']
@@ -228,6 +231,7 @@ class BodyJointNetWithIKNet(BaseModule):
                  
                  # IKNet
                  iknet_checkpoint=None,
+                 use_gender_in_iknet=True,  # Set to False for old checkpoints without gender
                  loss_weight_ik_body=1.0,
                  loss_weight_ik_hand=1.0,
                  
@@ -244,9 +248,13 @@ class BodyJointNetWithIKNet(BaseModule):
         self.num_right_hand_tokens = num_right_hand_tokens
         
         # Joint numbers
-        self.num_body_joints = num_body_joints # 25
-        self.num_hand_joints_out = num_hand_joints # Head output (match IKNet input if needed)
-        self.num_hand_joints = num_hand_joints # 16 (for IKNet input)
+        # Note: Head outputs 25 body joints and 15 hand joints to match GT
+        # IKNet internally constructs:
+        #   - 29 body joints from body(25) + 4 hand keypoints
+        #   - 16 hand joints from fingers(15) + 1 elbow from body joints
+        self.num_body_joints = num_body_joints # 25 (matches GT)
+        self.num_hand_joints_out = num_hand_joints # 15 (matches GT, for Head output)
+        self.num_hand_joints = 16 # 16 (for IKNet input: 15 fingers + 1 elbow)
         
         # Loss权重
         self.loss_weight_shape = loss_weight_shape
@@ -255,6 +263,7 @@ class BodyJointNetWithIKNet(BaseModule):
         self.loss_weight_joint_right_hand = loss_weight_joint_right_hand
         
         self.iknet_checkpoint = iknet_checkpoint
+        self.use_gender_in_iknet = use_gender_in_iknet
         self.loss_weight_ik_body = loss_weight_ik_body
         self.loss_weight_ik_hand = loss_weight_ik_hand
         
@@ -297,6 +306,7 @@ class BodyJointNetWithIKNet(BaseModule):
                 'num_layers': 3,
                 'num_body_joints': 29, # IKNet expects 29
                 'num_hand_joints': 16, # IKNet expects 16
+                'gender_dim': 2 if self.use_gender_in_iknet else 0, # Gender one-hot encoding
             }
             self.iknet = IKNet(ik_config)
             # self.load_iknet_checkpoint() # Moved to init_weights
@@ -332,7 +342,7 @@ class BodyJointNetWithIKNet(BaseModule):
         if self.iknet_checkpoint:
             self.load_iknet_checkpoint()
     
-    def prepare_iknet_input(self, shape, body_joints, left_hand_joints, right_hand_joints):
+    def prepare_iknet_input(self, shape, body_joints, left_hand_joints, right_hand_joints, gender=None):
         """
         Prepare input for IKNet from predicted joints.
         
@@ -341,84 +351,91 @@ class BodyJointNetWithIKNet(BaseModule):
             body_joints: (B, 25, 3) - Pelvis centered
             left_hand_joints: (B, 15, 3) - Wrist local
             right_hand_joints: (B, 15, 3) - Wrist local
+            gender: (B, 2) - Gender one-hot encoding [male=[1,0], female=[0,1]]
+                    If None, uses neutral encoding [0.5, 0.5] for all samples
             
         Returns:
-            input_body: (B, 10 + 29*3)
-            input_lhand: (B, 10 + 16*3)
-            input_rhand: (B, 10 + 16*3)
+            input_body: (B, 10 + 29*3 + 2) = (B, 99)
+            input_lhand: (B, 10 + 16*3 + 2) = (B, 60)
+            input_rhand: (B, 10 + 16*3 + 2) = (B, 60)
         """
         batch_size = shape.shape[0]
         device = shape.device
         
-        # Ensure we work with 25 body joints (if head outputs more, e.g. 29)
-        if body_joints.shape[1] > 25:
-            body_joints = body_joints[:, :25, :]
-            
-        # Ensure we work with 15 hand joints (if head outputs more, e.g. 16)
-        if left_hand_joints.shape[1] > 15:
-            left_hand_joints = left_hand_joints[:, :15, :]
-        if right_hand_joints.shape[1] > 15:
-            right_hand_joints = right_hand_joints[:, :15, :]
+        # Gender encoding: Use neutral [0.5, 0.5] if not provided
+        if gender is None:
+            gender = torch.full((batch_size, 2), 0.5, dtype=torch.float32, device=device)
+        
+        # Body joints should be 25, hand joints should be 15
+        # IKNet expects 29 body joints: 25 body + 4 hand keypoints
+        # IKNet expects 16 hand joints: 15 fingers + 1 elbow (already in wrist-local)
         
         # 1. Construct Body Input (29 joints)
-        # Need: 0-24 (Body) + 25(L0), 31(L6), 40(R0), 36(L11)
-        # Note: 25, 31, 36 are Left Hand indices. 40 is Right Hand index.
+        # Need: 0-24 (Body 25) + Left Index1, Left Pinky1, Right Index1, Right Pinky1
+        # Hand joint indices (in 15-finger hand, 0-based):
+        #   Index1 = 0 (Index finger first joint)
+        #   Pinky1 = 6 (Pinky first joint, after Middle=2,3 Ring=4,5)
+        # Wait, let me recalculate based on SMPLX hand joint order:
+        # SMPLX hand order: Index(0-2), Middle(3-5), Pinky(6-8), Ring(9-11), Thumb(12-14)
+        # So Index1=0, Pinky1=6
         
-        # Get Global Wrist Positions
+        # Get Global Wrist Positions from body joints
         l_wrist_global = body_joints[:, 20:21, :] # (B, 1, 3)
         r_wrist_global = body_joints[:, 21:22, :] # (B, 1, 3)
         
-        # Convert Hand Joints to Global
-        l_hand_global = left_hand_joints + l_wrist_global # (B, 15, 3)
-        r_hand_global = right_hand_joints + r_wrist_global # (B, 15, 3)
+        # Hand joints are wrist-local, first 15 are fingers, 16th is elbow
+        # Extract finger joints (first 15)
+        l_fingers = left_hand_joints[:, :15, :] # (B, 15, 3)
+        r_fingers = right_hand_joints[:, :15, :] # (B, 15, 3)
         
-        # Extract specific hand joints for body input
-        # Indices in 15-joint hand:
-        # SMPL 25 -> Hand 0
-        # SMPL 31 -> Hand 6
-        # SMPL 40 -> Hand 0 (Right)
-        # SMPL 36 -> Hand 11
+        # Convert finger joints to global (pelvis-centered)
+        l_fingers_global = l_fingers + l_wrist_global # (B, 15, 3)
+        r_fingers_global = r_fingers + r_wrist_global # (B, 15, 3)
         
-        l_hand_0 = l_hand_global[:, 0:1, :]
-        l_hand_6 = l_hand_global[:, 6:7, :]
-        r_hand_0 = r_hand_global[:, 0:1, :]
-        l_hand_11 = l_hand_global[:, 11:12, :]
+        # Extract the 4 keypoints: Left Index1(0), Left Pinky1(6), Right Index1(0), Right Pinky1(6)
+        l_index1 = l_fingers_global[:, 0:1, :] # (B, 1, 3)
+        l_pinky1 = l_fingers_global[:, 6:7, :] # (B, 1, 3)
+        r_index1 = r_fingers_global[:, 0:1, :] # (B, 1, 3)
+        r_pinky1 = r_fingers_global[:, 6:7, :] # (B, 1, 3)
         
-        extra_joints = torch.cat([l_hand_0, l_hand_6, r_hand_0, l_hand_11], dim=1) # (B, 4, 3)
+        extra_joints = torch.cat([l_index1, l_pinky1, r_index1, r_pinky1], dim=1) # (B, 4, 3)
         
-        body_joints_29 = torch.cat([body_joints, extra_joints], dim=1) # (B, 29, 3)
+        # Concatenate to form 29 body joints for IKNet
+        body_joints_29 = torch.cat([body_joints[:, :25, :], extra_joints], dim=1) # (B, 29, 3)
         
-        # Flatten
+        # Flatten body joints
         body_joints_flat = body_joints_29.reshape(batch_size, -1)
-        input_body = torch.cat([shape, body_joints_flat], dim=1)
         
-        # 2. Construct Left Hand Input (16 joints)
-        # Need: 15 Hand + Elbow (18)
-        # Centered on Wrist (20)
+        # 2. Construct Left Hand Input (16 joints = 15 fingers + 1 elbow)
+        # Hand joints from Head are (B, 15, 3) - just fingers, wrist-local
+        # Need to add elbow (wrist-local) from body joints
         
-        # Elbow Global
+        # Left Elbow (index 18) in body joints (pelvis-centered)
         l_elbow_global = body_joints[:, 18:19, :]
+        l_elbow_local = l_elbow_global - l_wrist_global  # Convert to wrist-local
         
-        # Elbow Local to Wrist
-        l_elbow_local = l_elbow_global - l_wrist_global
-        
-        # Combine: Hand (15) + Elbow (1)
-        l_combined = torch.cat([left_hand_joints, l_elbow_local], dim=1) # (B, 16, 3)
-        
+        # Combine: 15 fingers + 1 elbow = 16
+        l_combined = torch.cat([left_hand_joints, l_elbow_local], dim=1)  # (B, 16, 3)
         l_combined_flat = l_combined.reshape(batch_size, -1)
-        input_lhand = torch.cat([shape, l_combined_flat], dim=1)
         
-        # 3. Construct Right Hand Input (16 joints)
-        # Need: 15 Hand + Elbow (19)
-        # Centered on Wrist (21)
-        
+        # 3. Construct Right Hand Input (16 joints = 15 fingers + 1 elbow)
+        # Right Elbow (index 19) in body joints (pelvis-centered)
         r_elbow_global = body_joints[:, 19:20, :]
-        r_elbow_local = r_elbow_global - r_wrist_global
+        r_elbow_local = r_elbow_global - r_wrist_global  # Convert to wrist-local
         
-        r_combined = torch.cat([right_hand_joints, r_elbow_local], dim=1) # (B, 16, 3)
-        
+        # Combine: 15 fingers + 1 elbow = 16
+        r_combined = torch.cat([right_hand_joints, r_elbow_local], dim=1)  # (B, 16, 3)
         r_combined_flat = r_combined.reshape(batch_size, -1)
-        input_rhand = torch.cat([shape, r_combined_flat], dim=1)
+        
+        # Add gender if enabled
+        if self.use_gender_in_iknet:
+            input_body = torch.cat([shape, body_joints_flat, gender], dim=1)  # (B, 10+87+2=99)
+            input_lhand = torch.cat([shape, l_combined_flat, gender], dim=1)  # (B, 10+48+2=60)
+            input_rhand = torch.cat([shape, r_combined_flat, gender], dim=1)  # (B, 10+48+2=60)
+        else:
+            input_body = torch.cat([shape, body_joints_flat], dim=1)  # (B, 10+87=97)
+            input_lhand = torch.cat([shape, l_combined_flat], dim=1)  # (B, 10+48=58)
+            input_rhand = torch.cat([shape, r_combined_flat], dim=1)  # (B, 10+48=58)
         
         return input_body, input_lhand, input_rhand
 
@@ -436,9 +453,9 @@ class BodyJointNetWithIKNet(BaseModule):
         Returns:
             dict: Dictionary of predictions
                 - 'shape': (B, 10) - Shape parameters (保留用于后续IKNet)
-                - 'body_joints_3d': (B, 25, 3) - Body joint positions (pelvis-centered)
-                - 'left_hand_joints_3d': (B, 15, 3) - Left hand joint positions (wrist-local)
-                - 'right_hand_joints_3d': (B, 15, 3) - Right hand joint positions (wrist-local)
+                - 'body_joints_3d': (B, num_body_joints, 3) - Body joint positions (pelvis-centered)
+                - 'left_hand_joints_3d': (B, num_hand_joints, 3) - Left hand joint positions (wrist-local)
+                - 'right_hand_joints_3d': (B, num_hand_joints, 3) - Right hand joint positions (wrist-local)
         """
         batch_size = fused_task_tokens.shape[0]
         
