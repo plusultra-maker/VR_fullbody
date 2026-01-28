@@ -92,12 +92,14 @@ class CrossViewFusion(BaseModule):
                  qkv_bias=True,
                  use_view_embedding=True,  # ⭐ 可学习的视角/类型embedding
                  norm_cfg=dict(type='LN', eps=1e-6),
+                 visibility_threshold=0.25,  # ⭐ Threshold for attention masking
                  init_cfg=None):
         super().__init__(init_cfg=init_cfg)
         
         self.embed_dim = embed_dim
         self.num_layers = num_layers
         self.num_heads = num_heads
+        self.visibility_threshold = visibility_threshold
         
         # Build Transformer Encoder Layer
         encoder_layer = nn.TransformerEncoderLayer(
@@ -175,16 +177,16 @@ class CrossViewFusion(BaseModule):
         
         # 1. Ego Mask
         if ego_visibility is not None:
-            # Mask if visibility is effectively 0 (e.g. < 0.01)
+            # Mask if visibility is below threshold (e.g. < 0.25)
             # ego_visibility: (B, 1)
-            is_ego_occluded = (ego_visibility < 1e-3).view(B, 1)
+            is_ego_occluded = (ego_visibility < self.visibility_threshold).view(B, 1)
             ego_mask = is_ego_occluded.expand(B, N_ego)
         else:
             ego_mask = torch.zeros((B, N_ego), dtype=torch.bool, device=device)
             
         # 2. Third Mask
         if third_visibility is not None:
-            is_third_occluded = (third_visibility < 1e-3).view(B, 1)
+            is_third_occluded = (third_visibility < self.visibility_threshold).view(B, 1)
             third_mask = is_third_occluded.expand(B, N_3rd)
         else:
             third_mask = torch.zeros((B, N_3rd), dtype=torch.bool, device=device)

@@ -65,6 +65,17 @@ vis_occlusion_check_v2/
 sample_images_collection/
 method_comparison_vis/
 verify_unified_output/
+test_cubemap_to_fisheye/
+check_cos_theta/
+check_equidistant_hand_bbox/
+check_far_hands/
+check_far_hands_70deg/
+check_far_hands_cos_theta/
+check_far_hands_cos_theta_final/
+check_far_hands_filtered/
+vis_test_cos_theta/
+vis_test_equidistant_hand_bbox/
+vis_test_final/
 
 # debug files
 dual_pkl_validation_samples/

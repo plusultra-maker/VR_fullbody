@@ -6,11 +6,132 @@
     - 3D loss
 - model
 
+## 1.27-1.28
+- data preprocess
+  - 加上hand tip vertex
+  - 搞定pca表示
+- render
+  - 发现pov的cam rand的xyz和yaw pitch roll的定义可能与一般的理解不同（指的在unreal里）
+    - x是往人的左为正，y是往下为正，z是往前为正
+    - rot以front为例(front指的是垂直向下的视角，基础的旋转是(0,0,90))：
+      - roll是画面旋转，画面逆时针转为正（也就是cam是俯视的顺时针）
+      - pitch是光轴向前向上仰为正
+      - yaw就是向右转为正
+  - 范围--为了与现实对齐
+    - delta x: 0 +- 3 cm
+    - delta y: 0 +- 3 cm
+    - delta z: 22 +- 3 cm
+  - 要把synthetic data的裁切也跟现实对齐
+  - 看了一下jian wang之前的external view的数据集，画面质量对于进行whole body的mocap有点太差了, 可能比较难以使用
+
+## 1.25
+- configs/egofullbody/bedlam_dual_view_joint_train_with_hand_IKNet_equidistant.py
+  - bedlam_dual_view_joint_train_with_hand_IKNet_equidistant/20260124_225547效果很好
+MPJPE_body: 0.026379482820630074
+MPJPE_end: 0.05434984341263771
+MPJPE_left_hand: 0.017493560910224915
+MPJPE_right_hand: 0.017579730600118637
+    - 手部有细节
+  - 只有一个问题./test_for_output_full_sequence_npz.sh显示出来的gt是左右颠倒的，注意debug一下--发现是可视化脚本的坐标系的问题，已经修改
+    - 感觉有些手部的FK后的细节也不对，比如right hand finger（pinky显著曲折）
+      - sample_highbmi_5000_seq_004035_frame_0085 -- 可能只是奇怪的个例
+      - 
+
+
+## 1.23
+- model要改的
+  - dataloader ppl
+    - ✅ jpg格式支持
+      - 适应jpg格式的img读取（双视角全部为jpg格式）
+      - 预处理已改为支持.png和.jpg，确保dataloader也兼容
+    
+    - ✅ 新字段读取
+      - `gender`: 'male' or 'female' (用于SMPLX模型选择和IKNet)
+      - `ego_camera_pose`: dict包含position(3,), rotation_w2c(3,3), rotation_rotvec(3,), translation_w2c(3,)
+      - `bbox_3rd_norm`: dict包含center_x, center_y, width, height (归一化到0-1)
+      - `left_hand_bbox_3rd_norm`, `right_hand_bbox_3rd_norm`: 归一化的3rd view手部bbox
+      - `bbox_ego_left_hand_equid`, `bbox_ego_right_hand_equid`: Equidistant球面bbox
+    
+    - ✅ Equidistant Hand BBox Crop (关键实现)
+      - **已实现**: `CropHandImagesEquidistant` 类 in `mmpose/datasets/pipelines/hand_transforms.py`
+      - 输入: ego图像 + bbox_equid (theta_center, phi_center, delta_theta, delta_pixel_radial, delta_pixel_perp)
+      - 输出: 正方形crop图像 (128x128)
+      - **朝向规则**:
+        - Up方向 = 沿半径向外 (远离图像中心，对应theta增大)
+        - Left/Right方向 = 垂直于半径方向
+        - 使用cv2.remap进行球面坐标到像素坐标的映射
+      - Fallback: 如果bbox无效，使用pixel_bbox进行常规crop
+    
+    - ✅ 可见性过滤（已修正）
+      - **错误理解已修正**: 不应在数据集层面过滤samples
+      - **正确实现**: 
+        - `CrossViewFusion`: 在attention计算时mask掉visibility < 0.25的view的tokens
+        - `BodyJointNetWithIKNetGender.get_loss()`: 对visibility < 0.25的手部mask掉loss
+        - `BedlamDualViewHandEquidistantDataset`: 只记录统计信息，不过滤samples
+      - 阈值设为0.25，控制attention masking和loss weighting
+  
+  - model本身（part1：简单的改动）
+    - ✅ FisheyeViT预投影验证
+      - 确认fisheye_vit的pre projection是否被正确使用了（之前运行的时候有某些缺失的warning）
+      - 检查投影方式是否为Equidistant模型 (r = f * theta)
+      - 验证焦距f=326.0是否正确传递
+    
+    - ✅ Gender处理 (IKNet + FK)
+      - **已实现**: `BodyJointNetWithIKNetGender` 类 in `mmpose/models/heads/body_joint_net_with_IKNet_gender.py`
+      - **IKNet输入**: gender作为额外输入传入IKNet (通过`prepare_iknet_input()`方法)
+        - Body IKNet: input包含joints + gender_token (99D = 10+87+2)
+        - Hand IKNet: input包含hand_joints + elbow + gender_token (60D = 10+48+2)
+      - **FK验证**: TODO (后续实现)
+    
+    - ✅ BBox Embedding Module (新增)
+      - **已实现**: `DualViewJointPoseWithHandEquidistant` 类 in `mmpose/models/detectors/dual_view_joint_pose_with_hand_equidistant.py`
+      - **3rd Human BBox Embedding** (4维 → 768)
+        - `BBoxEmbedding` MLP: Linear(4→64) → ReLU → Linear(64→128) → ReLU → Linear(128→768)
+      - **3rd Hand BBox Embedding** (4维 → 768)
+        - 同样结构
+      - **Equidistant Hand BBox Embedding** (7维 → 768)
+        - 输入: theta_center, phi_center, delta_theta, delta_pixel_radial, delta_pixel_perp, r_center, cos_theta
+      - **Neck Input Concatenation**:
+        - Body: body_token + bbox_3rd_human_embed → proj(768*2 → 768)
+        - Hand: hand_token + bbox_3rd_hand_embed + bbox_equid_embed → proj(768*3 → 768)
+    
+    - Ego Camera Pose应用 (可选，后续优化)
+      - 可用于几何一致性验证
+      - 可用于2D重投影loss的辅助计算
+      - 暂时不作为model input，仅作为验证信息
+      - **已实现**: 存储在 img_metas 中供后续使用
+  
+  - model本身（part2：后续优化，暂不实现）
+    - FK验证 (使用gender-specific SMPLX模型)
+    - 2D重投影loss (基于ego_camera_pose)
+    - Hand joint表示优化 (PCA, local coordinates)
+    - 更新的backbone (替代ViT)
+
+### 实现文件总结
+详见 [EQUIDISTANT_MODEL_INTEGRATION_SUMMARY.md](EQUIDISTANT_MODEL_INTEGRATION_SUMMARY.md)
+
+---
+
+## 1.22
+- preprocess还需要改的
+  - 首先把ego img的路径改为带equidistant的, 并把预处理脚本的ego view的joint等投影方式改回为equidistant model  
+  - 加上数据里的male female，存储下来，从而在model里使用正确的smplx model，和标签
+  - bbox
+    - 改变ego view即fisheye img的hand bbox的计算方式，基于equidistant投影，用theta和phi来计算更合理的bbox（即径向为直线切向为圆弧的bbox, 且通过数值计算保证其delta theta=deta phi即在球面上等价于正方形. 同时在model的数据加载ppl环境进行crop使用的时候，按一个合理的映射把crop的区域规整化为一个正方形。
+      - 注意用两个半径不对，并不是delta theta=deta phi是正方形。fisheye的投影是把一个半球映射到一个圆上，因此在球面上delta theta和delta phi相等的区域投影到图像上并不是正方形，而是一个径向为直线切向为圆弧的区域
+      - 请看更新后的设计，应该是两个平行的直线和两个圆弧围成的区域
+      - 并把bbox以其中心位置的theta和phi存下和其的size（delta theta和delta phi）存下
+    - 把3rd view的human bbox也按其中心位置和size存下(注意归一化，现在的所有3rd img的原图分辨率是2560x1440，而我们读取的bbox pkl中的bbox也是基于这个分辨率的，因此要归一化)
+    - 确定3rd view的hand bbox的计算方式，我不确定现在的pixel的位置是基于crop image的还是原图的，最好把它统一为基于原图的pixel位置，然后也按其中心位置和size存下
+    - 后续这些信息都要分别作为model的input，各自通过mlp embedding成token然后concat进各自的neck的input
+  - visibility的计算和舍弃，根据joints计算包含的vertex那个像素采样率更高，然后model里舍弃该view的阈值设为0.20
+  - 把ego cam的角度和位置（与smplx joints 3d的gt信息坐标定义一致）也存下来作为gt信息
+
 
 ## 1.21
 - debug ego view的投影问题
   - 现象
-    - 比较明显的是，我们计算的2D joints position(尤其是手部的因为手部细致，所以看起来比较明显)，结果都是计算的joints位置相对图像上的手部关节是向fisheye图片的中心偏移的
+    - 有偏差的地方是，我们计算的2D joints position看起来和图像有比较小的偏差(尤其是手部的因为手部细致，所以看起来比较明显)，结果都是计算的joints位置相对图像上的手部关节是向fisheye图片的中心偏移的
       - 且不知道是由于近处的手会比较大的原因还是本身的机制，总之在离ego cam比较近的这个手部的关节和图像的偏差是相对小的，反而是离cam远的看起来偏差更明显（比如手臂伸直的时候，但这个观察从pixel level来说不一定可靠，因为离cam近的手部在图像上占的pixel更多，即使有偏差也不明显）
   - 可以确定的
     - joint的FK的计算的3D结果一定是准确的，因为在3rd的projection上现在得到的结果和图像是非常对齐的
@@ -21,8 +142,12 @@
         - 看起来没有问题，而且我目测和unreal看起来逻辑上也是对的，fbx的skeleton位置就是smplx fk的head的位置
       - 本身fbx和abc有一定误差，导致unreal中的ego cam位置不是我们预期的那个位置
         - 经过检查不是，本身rp的质量很高，很多没有误差的，有也不是这个程度
-- btw 我们的visibility的估计结果也不是非常理想，见比如data/bedlam_dual/vis_test_200_crop_method_b_final/index.html，还是比较偏高，很多bbox截下来已经是相当没有意义的clip了
-- fisheye--还是应该和现实的对齐，把它裁剪为圆形范围，再进行后面的投影，这样才更符合现实。圆形外的应该是超出180°fisheye的
+  - 解决！
+    - 实际上简单的说就是omnicv的fisheye投影本身就不是一个普通的Equidistant model，它有一个自己的算法。其特点是在边缘比较接近equidistant model，但逐渐靠近中心部分反而有偏差
+    - 因此为了给当前的data做annotation，就使用omnicv的投影来打表来计算投影位置得了。这样主要是为了获取一个好的annotation，具体现实的fisheye相机是如何来对齐，这时候我们就需要进行一个现实的fisheye相机的标定了，比较理想的情况还是用最简单的Equidistant model来找到一个比较好的对应，然后就可以进行后面的优化了。我们还是希望我们的模型比较robust，不需要完全准确的fisheye模型
+- 数据的修改
+  - 我们的visibility的估计结果也不是非常理想，见比如data/bedlam_dual/vis_test_200_crop_method_b_final/index.html，还是比较偏高，很多bbox截下来已经是相当没有意义的clip了
+  - fisheye--还是应该和现实的对齐，把它裁剪为圆形范围，再进行后面的投影，这样才更符合现实。圆形外的应该是超出180°fisheye的
 
 ## 1.20 
 - 目前的model的问题 （以work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged_cropped_0115/20260116_215958和work_dirs/bedlam_dual_view_joint_train_with_hand_IKNet_merged_cropped_continue_to_100/20260120_013038）
@@ -40,13 +165,13 @@
   - [ ] debug ego view的投影计算问题
   - [ ] 完善model
     - [ ] 简单的可以很快实现的
-      - [ ] 验证fisheyevit的pre projection是不是work的
-      - [ ] 要在iknet中加上对性别的已知，并在数据中加上gender的信息
+      - [x] 验证fisheyevit的pre projection是不是work的
+      - [x] 要在iknet中加上对性别的已知，并在数据中加上gender的信息
       - [ ] IKNet 后要FK 得到最后的joints mpjpe loss (注意这里也是需要知道性别的)
-      - [ ] 在body neck加上一个bbox位置的embedding token，在hand neck加上各自view的bbox位置embedding token
+      - [x] 在body neck加上一个bbox位置的embedding token，在hand neck加上各自view的bbox位置embedding token
       - [ ] 看看有没有比vit更新的backbone
     - [ ] 有关手部的相对复杂的改动
-      - [ ] fisheye的hand bbox能不能把它类似的规整后再给vit
+      - [x] fisheye的hand bbox能不能把它类似的规整后再给vit
       - [ ] 手部添加一个手指尖的vertex作为joint（称之为index4 例如）
       - [ ] 手部的数据调整为pca表示
       - [ ] 添加手部更为local化的joint loss表示

@@ -186,44 +186,90 @@ def compute_ego_camera_extrinsics(head_pos, head_rot):
     
     return R_w2c, t_w2c.squeeze(-1) # (N, 3, 3), (N, 3)
 
+# ============================================================================
+# FOV投影模型查找表（全局变量，只初始化一次）
+# ============================================================================
+_FOV_LOOKUP_THETA = None
+_FOV_LOOKUP_RD = None
+_FOV_K = 1.0 / (4 * np.tan(0.5)**2)  # ≈ 0.8377 for w=1.0
+
+def _init_fov_lookup_table(n_points=1000):
+    """初始化FOV模型的theta->rd查找表"""
+    global _FOV_LOOKUP_THETA, _FOV_LOOKUP_RD
+    
+    rd_max = 1.6  # 对应约92度
+    rd_table = np.linspace(0, rd_max, n_points)
+    theta_table = np.zeros_like(rd_table)
+    
+    for i, rd in enumerate(rd_table):
+        if rd < 1e-10:
+            theta_table[i] = 0.0
+        else:
+            sin_rd = np.sin(rd)
+            cos_rd = np.cos(rd)
+            norm_sq = 1 + (_FOV_K - 1) * sin_rd**2
+            Ps_z_norm = cos_rd / np.sqrt(norm_sq)
+            theta_table[i] = np.arccos(np.clip(Ps_z_norm, -1, 1))
+    
+    _FOV_LOOKUP_THETA = theta_table
+    _FOV_LOOKUP_RD = rd_table
+
 def project_fisheye_ego(joints_cam, img_w=1024, img_h=1024, f=326.0):
     """
-    Fisheye projection (Equidistant) for Ego Camera.
-    Input joints_cam are in Optical Coordinate System:
-    X = Right
-    Y = Down
-    Z = Forward (Depth)
+    Fisheye projection using omnicv FOV model for Ego Camera.
+    
+    This function uses the exact same projection model as omnicv's
+    equirect2Fisheye_FOV (with w=1.0), ensuring pixel-perfect alignment
+    with the generated fisheye images.
+    
+    FOV Model vs Equidistant:
+    - Equidistant: r = f * theta
+    - FOV (w=1.0): r = f * rd, where rd = f^{-1}(theta)
+    - At small angles: FOV gives ~9% larger radius
+    - At large angles: FOV converges to Equidistant
     
     Args:
-        joints_cam: (N, 3)
-        img_w, img_h: Image dimensions
-        f: Focal length (default 326.0 for 1024x1024 fisheye)
+        joints_cam: (N, 3) Camera coordinates (X=Right, Y=Down, Z=Forward)
+        img_w, img_h: Image dimensions (default 1024x1024)
+        f: Focal length (default 326.0, matching omnicv)
+    
+    Returns:
+        pixels: (N, 2) Pixel coordinates, invalid points marked as [-1, -1]
     """
+    global _FOV_LOOKUP_THETA, _FOV_LOOKUP_RD
+    
+    # Initialize lookup table on first call
+    if _FOV_LOOKUP_THETA is None:
+        _init_fov_lookup_table()
+    
     x_opt = joints_cam[:, 0]
     y_opt = joints_cam[:, 1]
     z_opt = joints_cam[:, 2]
     
     # r_3d: Distance to optical center
     r_3d = np.sqrt(x_opt**2 + y_opt**2 + z_opt**2)
+    safe_r = np.maximum(r_3d, 1e-10)
     
     # theta: Angle with optical axis (Z)
-    safe_r = np.maximum(r_3d, 1e-6)
-    theta = np.arccos(np.clip(z_opt / safe_r, -1.0, 1.0))
+    cos_theta = z_opt / safe_r
+    theta = np.arccos(np.clip(cos_theta, -1.0, 1.0))
     
-    # phi: Polar angle on image plane (atan2(y, x))
+    # phi: Azimuth angle on image plane
     phi = np.arctan2(y_opt, x_opt)
     
-    # Equidistant projection: r = f * theta
-    r_2d = f * theta
+    # ⭐ FOV Model: Convert theta to rd using lookup table
+    # This is the key difference from Equidistant projection
+    rd = np.interp(theta, _FOV_LOOKUP_THETA, _FOV_LOOKUP_RD)
+    
+    # r = f * rd (FOV model)
+    r_2d = f * rd
     
     # Polar to Cartesian
     cx, cy = img_w / 2.0, img_h / 2.0
-    
     u = cx + r_2d * np.cos(phi)
     v = cy + r_2d * np.sin(phi)
     
-    # Visibility check
-    # z_opt > 0 (in front) AND theta <= 90 degrees (FOV 180)
+    # Visibility check: in front AND within FOV 180
     is_valid = (z_opt > 1e-3) & (theta <= (np.pi / 2 + 1e-3))
     
     pixels = np.stack([u, v], axis=1)

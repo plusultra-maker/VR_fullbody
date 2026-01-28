@@ -35,8 +35,8 @@ def parse_sequence_id(img_path):
     """从图像路径中提取序列ID
     
     Args:
-        img_path: 如 'seq_000112_frame_0053_ego.png' 或 'seq_000112_frame_0053_3rd.png'
-                  或 'rp_full_seq_1000_seq_000000_frame_0000_ego.png'
+        img_path: 如 'seq_000112_frame_0053_ego.png' 或 'seq_000112_frame_0053_3rd.jpg'
+                  或 'rp_full_seq_1000_seq_000000_frame_0000_ego.jpg'
     
     Returns:
         seq_id: 序列的唯一标识 (如 'seq_000112' 或 'rp_full_seq_1000_seq_000000')
@@ -44,8 +44,9 @@ def parse_sequence_id(img_path):
     filename = Path(img_path).name
     
     # 匹配 _frame_ 前面的所有内容作为序列ID
-    # 这样可以兼容带有前缀的文件名，如 rp_full_seq_1000_seq_000000_frame_0000_ego.png
-    match = re.search(r'^(.*)_frame_\d+_(ego|3rd|pov)\.png$', filename)
+    # 这样可以兼容带有前缀的文件名，如 rp_full_seq_1000_seq_000000_frame_0000_ego.jpg
+    # ⭐ 支持 .png 和 .jpg 两种扩展名
+    match = re.search(r'^(.*)_frame_\d+_(ego|3rd|pov)\.(png|jpg)$', filename)
     if match:
         return match.group(1)
         
@@ -356,10 +357,22 @@ def split_dataset_by_baseline(input_pkls, baseline_train_pkl, baseline_val_pkl, 
 
 def filter_clean_data(data_list):
     """
-    Filter data to keep only frames where all HAND joints are visible in both views.
+    过滤数据：只保留双手所有joints都在投影范围内的样本
     
-    Criteria:
-    1. BOTH Views: All hand joints (25:55) must be visible (>= 0).
+    标准：
+    1. 检查两个视角的两只手的所有16个joints（wrist + 15 fingers）
+    2. 只要有任何一个joint不在投影范围内（joints_2d == [-1, -1]），就过滤掉
+    3. 注意：这里只关心是否在投影范围内，不关心遮挡（occlusion）
+    4. 遮挡信息已经保存在visibility字段中，训练时会用threshold处理
+    
+    Hand joint indices in wholebody_joints (55,3):
+    - Body joints: 0-24 (25 joints)
+    - Left hand: 25-39 (15 finger joints), wrist is joint 20 in body
+    - Right hand: 40-54 (15 finger joints), wrist is joint 21 in body
+    
+    So we need to check:
+    - Left hand: joints 20, 25-39 (16 joints total)
+    - Right hand: joints 21, 40-54 (16 joints total)
     
     Args:
         data_list: List of data items
@@ -368,37 +381,71 @@ def filter_clean_data(data_list):
         clean_list: Filtered list of data items
     """
     print(f"\n🧹 Filtering for clean data...")
-    print(f"   Criteria: Hand joints (25:55) visible in BOTH Ego and 3rd Views")
+    print(f"   Criteria: All hand joints (wrist + 15 fingers per hand) must be")
+    print(f"             within projection range in BOTH views (no [-1,-1] markers)")
+    print(f"   Note: Occlusion is handled by visibility values during training")
+    
+    # Define hand joint indices (in wholebody_joints array)
+    # Left hand: wrist(20) + fingers(25-39) = 16 joints
+    # Right hand: wrist(21) + fingers(40-54) = 16 joints
+    left_hand_indices = [20] + list(range(25, 40))   # 16 joints
+    right_hand_indices = [21] + list(range(40, 55))  # 16 joints
+    all_hand_indices = left_hand_indices + right_hand_indices  # 32 joints total
     
     clean_list = []
     total = len(data_list)
     
-    # Hand indices: 25 to 54 (30 joints total, 15 per hand)
-    hand_indices = list(range(25, 55))
+    stats = {
+        '3rd_view_invalid': 0,
+        'ego_view_invalid': 0,
+        'both_invalid': 0
+    }
     
     for item in data_list:
-        # 1. Check 3rd view hand joints
-        j2d_3rd = item.get('joints_2d_3rd')
-        if j2d_3rd is None:
+        # Get 2D joint positions
+        j2d_3rd = item.get('joints_2d_3rd')  # (55, 2)
+        j2d_ego = item.get('joints_2d_ego')  # (55, 2)
+        
+        # Skip if missing data
+        if j2d_3rd is None or j2d_ego is None:
+            stats['both_invalid'] += 1
             continue
         
-        if np.any(j2d_3rd[hand_indices] < 0):
+        # Convert to numpy if needed
+        j2d_3rd = np.array(j2d_3rd)
+        j2d_ego = np.array(j2d_ego)
+        
+        # Check 3rd view: any hand joint out of range?
+        # joints_2d == [-1, -1] means invalid (behind camera or out of view)
+        has_invalid_3rd = np.any(j2d_3rd[all_hand_indices, 0] < 0) or \
+                         np.any(j2d_3rd[all_hand_indices, 1] < 0)
+        
+        # Check Ego view: any hand joint out of range?
+        has_invalid_ego = np.any(j2d_ego[all_hand_indices, 0] < 0) or \
+                         np.any(j2d_ego[all_hand_indices, 1] < 0)
+        
+        # Filter: keep only if ALL hand joints are valid in BOTH views
+        if has_invalid_3rd and has_invalid_ego:
+            stats['both_invalid'] += 1
             continue
-
-        # 2. Check Ego view hand joints
-        j2d_ego = item.get('joints_2d_ego')
-        if j2d_ego is None:
+        elif has_invalid_3rd:
+            stats['3rd_view_invalid'] += 1
+            continue
+        elif has_invalid_ego:
+            stats['ego_view_invalid'] += 1
             continue
         
-        if np.any(j2d_ego[hand_indices] < 0):
-            continue
-            
+        # This sample is clean - all hand joints within projection range
         clean_list.append(item)
-        
+    
     removed = total - len(clean_list)
-    print(f"   Original: {total}")
-    print(f"   Clean:    {len(clean_list)}")
-    print(f"   Removed:  {removed} ({removed/total*100:.1f}%)")
+    print(f"\n   Results:")
+    print(f"   Original:              {total}")
+    print(f"   Clean (kept):          {len(clean_list)} ({len(clean_list)/total*100:.1f}%)")
+    print(f"   Removed (total):       {removed} ({removed/total*100:.1f}%)")
+    print(f"     - 3rd view invalid:  {stats['3rd_view_invalid']}")
+    print(f"     - Ego view invalid:  {stats['ego_view_invalid']}")
+    print(f"     - Both invalid:      {stats['both_invalid']}")
     
     return clean_list
 

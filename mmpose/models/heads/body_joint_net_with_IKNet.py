@@ -439,7 +439,7 @@ class BodyJointNetWithIKNet(BaseModule):
         
         return input_body, input_lhand, input_rhand
 
-    def forward(self, fused_task_tokens):
+    def forward(self, fused_task_tokens, gender=None):
         """
         Forward pass to predict 3D joint positions directly.
         
@@ -449,6 +449,7 @@ class BodyJointNetWithIKNet(BaseModule):
             fused_task_tokens (Tensor): Fused task tokens (B, N_total, feat_dim)
                 Token layout: [shape (1) | body_pose (1) | left_hand (1) | right_hand (1)]
                 Note: 不再需要global_orient token
+            gender (Tensor, optional): Gender one-hot encoding (B, 2) for IKNet
         
         Returns:
             dict: Dictionary of predictions
@@ -517,7 +518,8 @@ class BodyJointNetWithIKNet(BaseModule):
         # ============ IKNet Forward ============
         if self.iknet is not None:
             input_body, input_lhand, input_rhand = self.prepare_iknet_input(
-                shape_param, body_joints_3d, left_hand_joints_3d, right_hand_joints_3d
+                shape_param, body_joints_3d, left_hand_joints_3d, right_hand_joints_3d,
+                gender=gender  # Pass gender to IKNet
             )
             
             pred_body_rot, pred_lhand_rot, pred_rhand_rot = self.iknet(input_body, input_lhand, input_rhand)

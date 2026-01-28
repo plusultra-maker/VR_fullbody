@@ -21,6 +21,7 @@ from .body_rotation_net import BodyRotationNet
 from .body_rotation_net_v2 import BodyRotationNetV2
 from .body_joint_net import BodyJointNet
 from .body_joint_net_with_IKNet import BodyJointNetWithIKNet
+from .body_joint_net_with_IKNet_gender import BodyJointNetWithIKNetGender
 
 __all__ = [
     'TopdownHeatmapSimpleHead', 'TopdownHeatmapMultiStageHead',
@@ -29,5 +30,6 @@ __all__ = [
     'DeepposeRegressionHead', 'TemporalRegressionHead', 'Interhand3DHead',
     'HMRMeshHead', 'DeconvHead', 'ViPNASHeatmapSimpleHead', 'CuboidCenterHead',
     'CuboidPoseHead', 'MultiModalSSAHead', 'DEKRHead', 'SMPLXRegressionHead',
-    'BodyRotationNet', 'BodyRotationNetV2', 'BodyJointNet', 'BodyJointNetWithIKNet'
+    'BodyRotationNet', 'BodyRotationNetV2', 'BodyJointNet', 'BodyJointNetWithIKNet',
+    'BodyJointNetWithIKNetGender'
 ]

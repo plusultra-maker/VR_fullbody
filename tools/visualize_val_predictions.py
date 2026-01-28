@@ -122,7 +122,15 @@ def get_connections_from_chains(chains):
 
 
 def create_skeleton_trace(joints, connections, color, name, joint_names=None, marker_size=4):
-    """创建骨架的plotly trace"""
+    """创建骨架的plotly trace
+    
+    Note: SMPLX coordinate system uses X-right, Y-up, Z-forward.
+    To display correctly from viewer's perspective, we flip X axis.
+    """
+    # ⭐ Flip X axis to correct left-right orientation
+    joints = joints.copy()
+    joints[:, 0] = -joints[:, 0]
+    
     # 骨架线
     edges_x, edges_y, edges_z = [], [], []
     for start, end in connections:
@@ -263,9 +271,9 @@ def visualize_comparison(gt_joints, pred_joints, joint_type, title, output_file)
     for col in [1, 2]:
         fig.update_scenes(
             dict(
-                xaxis=dict(range=[-max_range, max_range], title='X'),
-                yaxis=dict(range=[-max_range, max_range], title='Y'),
-                zaxis=dict(range=[-max_range, max_range], title='Z'),
+                xaxis=dict(range=[-max_range, max_range], title='X (Left-Right, flipped for view)'),
+                yaxis=dict(range=[-max_range, max_range], title='Y (Up-Down)'),
+                zaxis=dict(range=[-max_range, max_range], title='Z (Front-Back)'),
                 aspectmode='cube'
             ),
             row=1, col=col
